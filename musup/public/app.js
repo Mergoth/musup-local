@@ -2,6 +2,8 @@ const state = {
   status: null,
   settings: null,
   chats: [],
+  ipasenAccounts: [],
+  ipasenHealth: null,
   events: [],
   summaries: [],
   promptTemplate: null,
@@ -18,7 +20,14 @@ const state = {
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
-const views = new Set(["whatsapp", "config", "summaries", "monitor"]);
+const views = new Set(["whatsapp", "ipasen", "config", "summaries", "monitor"]);
+const viewTitles = {
+  whatsapp: "Whatsapp",
+  ipasen: "iPasen",
+  config: "Config",
+  summaries: "Summaries",
+  monitor: "Monitor",
+};
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
@@ -103,7 +112,7 @@ function setView(view, updateHash = true) {
   $$(".nav-item").forEach((el) =>
     el.classList.toggle("active", el.dataset.view === view),
   );
-  $("#page-title").textContent = view[0].toUpperCase() + view.slice(1);
+  $("#page-title").textContent = viewTitles[view] || view[0].toUpperCase() + view.slice(1);
   if (updateHash && window.location.hash !== `#${view}`) {
     window.history.replaceState(null, "", `#${view}`);
   }
@@ -156,6 +165,13 @@ function renderStatus() {
   $("#whatsapp-changed").textContent = relativeTime(
     runtime?.whatsapp?.lastChangeAt,
   );
+  const sources = state.status?.sources || {};
+  $("#source-health-whatsapp").textContent = sources.whatsapp
+    ? `${sources.whatsapp.state}${sources.whatsapp.detail ? ` · ${sources.whatsapp.detail}` : ""}`
+    : connection;
+  $("#source-health-ipasen").textContent = sources.ipasen
+    ? `${sources.ipasen.state}${sources.ipasen.detail ? ` · ${sources.ipasen.detail}` : ""}`
+    : "needs_setup";
   $("#monitor-chat-total").textContent = chatStats.total ?? 0;
   $("#monitor-chat-subscribed").textContent = chatStats.subscribed ?? 0;
   $("#monitor-chat-types").textContent =
@@ -705,10 +721,11 @@ function escapeHtml(value) {
 }
 
 async function refreshAll() {
-  const [status, settings, chats, events, summaries, prompt] = await Promise.all([
+  const [status, settings, chats, ipasen, events, summaries, prompt] = await Promise.all([
     api("/api/status"),
     api("/api/settings"),
     api("/api/chats"),
+    api("/api/sources/ipasen/accounts"),
     api("/api/events?limit=40"),
     api("/api/summaries?limit=60"),
     api("/api/prompts/summary"),
@@ -717,6 +734,8 @@ async function refreshAll() {
   state.status = status;
   state.settings = settings;
   state.chats = chats.chats || [];
+  state.ipasenAccounts = ipasen.accounts || [];
+  state.ipasenHealth = ipasen.health || null;
   state.events = events.events || [];
   state.summaries = summaries.summaries || [];
   state.promptTemplate = prompt.template || null;
@@ -729,6 +748,238 @@ async function refreshAll() {
   renderEvents();
   renderSummaries();
   renderChats();
+  renderIpasen();
+}
+
+function sourceHealthPillClass(healthState) {
+  if (healthState === "ok") return "ok";
+  if (healthState === "needs_login") return "warn";
+  if (healthState === "error") return "error";
+  return "neutral";
+}
+
+function sourceHealthLabel(healthState) {
+  if (healthState === "ok") return "Connected";
+  if (healthState === "needs_login") return "Needs login / 2FA";
+  if (healthState === "error") return "Error";
+  return "Not configured";
+}
+
+function renderIpasen() {
+  const health = state.ipasenHealth || state.status?.sources?.ipasen || { state: "needs_setup" };
+  const pill = $("#ipasen-health-pill");
+  $("#ipasen-health-label").textContent = sourceHealthLabel(health.state);
+  pill.textContent = health.state;
+  pill.className = `pill ${sourceHealthPillClass(health.state)}`;
+  $("#ipasen-health-detail").textContent =
+    health.detail || "Add an iPasen account to get started.";
+  $("#ipasen-last-sync").textContent = health.lastSuccessAt
+    ? relativeTime(health.lastSuccessAt)
+    : "-";
+
+  const list = $("#ipasen-accounts-list");
+  list.innerHTML = "";
+
+  if (state.ipasenAccounts.length === 0) {
+    list.innerHTML =
+      '<div class="empty-state">No iPasen accounts configured yet. Add one on the right to connect.</div>';
+    return;
+  }
+
+  for (const account of state.ipasenAccounts) {
+    const card = document.createElement("article");
+    card.className = "ipasen-account-card";
+    card.dataset.accountId = account.id;
+
+    const show2fa = account.status === "needs_login" && account.pendingTwoFactorSentTo;
+    const otpHintId = `ipasen-otp-hint-${account.id}`;
+    const otpInputId = `ipasen-otp-input-${account.id}`;
+
+    const childrenHtml =
+      account.children && account.children.length > 0
+        ? `<div class="ipasen-children-list">
+            ${account.children
+              .map((child) => {
+                const centresHtml = (child.centres || [])
+                  .map(
+                    (centre) => `
+                    <div class="ipasen-centre-row ${child.enabled && centre.enabled ? "active-centre" : ""}">
+                      <div class="ipasen-centre-info">
+                        <div class="row-title">
+                          ${escapeHtml(centre.schoolName || centre.unit || centre.enrollment)}
+                          ${centre.unit ? `<span class="type-badge">${escapeHtml(centre.unit)}</span>` : ""}
+                        </div>
+                        <div class="row-meta">
+                          ${[centre.course, centre.tutor ? `Tutor: ${centre.tutor}` : "", `Enrollment #${centre.enrollment}`]
+                            .filter(Boolean)
+                            .map(escapeHtml)
+                            .join(" · ")}
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        aria-label="Track ${escapeHtml(child.displayName)} at ${escapeHtml(centre.schoolName || centre.enrollment)}"
+                        data-ipasen-centre-toggle
+                        data-account-id="${escapeHtml(account.id)}"
+                        data-child-key="${escapeHtml(child.key)}"
+                        data-enrollment="${escapeHtml(centre.enrollment)}"
+                        ${centre.enabled ? "checked" : ""}
+                        ${child.enabled ? "" : "disabled"}
+                      />
+                    </div>`,
+                  )
+                  .join("");
+
+                return `
+                  <div class="ipasen-child-card ${child.enabled ? "" : "disabled"}">
+                    <div class="ipasen-child-header">
+                      <div class="ipasen-child-title">
+                        <input
+                          type="checkbox"
+                          aria-label="Track ${escapeHtml(child.fullname)}"
+                          data-ipasen-child-toggle
+                          data-account-id="${escapeHtml(account.id)}"
+                          data-child-key="${escapeHtml(child.key)}"
+                          ${child.enabled ? "checked" : ""}
+                        />
+                        <div>
+                          <div class="row-title">${escapeHtml(child.fullname)}</div>
+                          <div class="row-meta">${child.centres.length} centre(s)</div>
+                        </div>
+                      </div>
+                      <div class="ipasen-display-name-group">
+                        <input
+                          type="text"
+                          class="ipasen-display-name-input"
+                          aria-label="Digest name for ${escapeHtml(child.fullname)}"
+                          value="${escapeHtml(child.displayName)}"
+                          data-ipasen-child-name
+                          data-account-id="${escapeHtml(account.id)}"
+                          data-child-key="${escapeHtml(child.key)}"
+                        />
+                        <button
+                          type="button"
+                          class="secondary-button compact-button"
+                          data-ipasen-save-name
+                          data-account-id="${escapeHtml(account.id)}"
+                          data-child-key="${escapeHtml(child.key)}"
+                        >Rename</button>
+                      </div>
+                    </div>
+                    <div class="ipasen-centres-list">${centresHtml}</div>
+                  </div>`;
+              })
+              .join("")}
+          </div>`
+        : '<div class="row-meta">Connect this account to load children and centres.</div>';
+
+    card.innerHTML = `
+      <div class="ipasen-account-header">
+        <div>
+          <div class="row-title">
+            ${escapeHtml(account.label)}
+            <span class="pill ${sourceHealthPillClass(account.status)}">${escapeHtml(account.status)}</span>
+          </div>
+          <div class="row-meta">
+            ${escapeHtml(account.username)} · ${account.passwordSet ? "password saved (write-only)" : "password missing"}${
+              account.statusDetail ? ` · ${escapeHtml(account.statusDetail)}` : ""
+            }
+          </div>
+        </div>
+        <div class="ipasen-account-actions">
+          <label class="ipasen-trust-label">
+            <input
+              type="checkbox"
+              data-ipasen-account-toggle
+              data-account-id="${escapeHtml(account.id)}"
+              ${account.enabled ? "checked" : ""}
+            />
+            Enabled
+          </label>
+          <button
+            type="button"
+            class="primary-button"
+            data-ipasen-connect="${escapeHtml(account.id)}"
+          >${account.status === "ok" ? "Reconnect" : "Connect"}</button>
+          <button
+            type="button"
+            class="secondary-button"
+            data-ipasen-sync="${escapeHtml(account.id)}"
+            ${account.status === "ok" && account.enabled ? "" : "disabled"}
+          >Sync now</button>
+          <button
+            type="button"
+            class="secondary-button ipasen-danger-button"
+            data-ipasen-delete="${escapeHtml(account.id)}"
+          >Remove</button>
+        </div>
+      </div>
+
+      ${
+        show2fa
+          ? `<form class="ipasen-2fa-box" data-ipasen-otp-form="${escapeHtml(account.id)}">
+              <label for="${escapeHtml(otpInputId)}">Two-factor verification code</label>
+              <p id="${escapeHtml(otpHintId)}" class="field-hint">
+                Enter the verification code sent to <strong>${escapeHtml(account.pendingTwoFactorSentTo)}</strong>.
+              </p>
+              <div class="ipasen-2fa-row">
+                <input
+                  id="${escapeHtml(otpInputId)}"
+                  class="ipasen-otp-input"
+                  type="text"
+                  name="code"
+                  inputmode="numeric"
+                  autocomplete="one-time-code"
+                  aria-describedby="${escapeHtml(otpHintId)}"
+                  enterkeyhint="done"
+                  required
+                />
+                <label class="ipasen-trust-label">
+                  <input type="checkbox" name="trustDevice" checked />
+                  Trust this device
+                </label>
+                <button type="submit" class="primary-button">Verify code</button>
+              </div>
+              <p class="form-result" data-ipasen-otp-result></p>
+            </form>`
+          : ""
+      }
+
+      ${childrenHtml}
+
+      <details class="ipasen-creds-details">
+        <summary>Update username or password</summary>
+        <form class="ipasen-creds-form" data-ipasen-creds-form="${escapeHtml(account.id)}">
+          <label>
+            <span>Username</span>
+            <input
+              type="text"
+              name="username"
+              value="${escapeHtml(account.username)}"
+              autocomplete="username"
+              spellcheck="false"
+              autocorrect="off"
+              autocapitalize="off"
+              required
+            />
+          </label>
+          <label>
+            <span>New password (leave blank to keep)</span>
+            <input
+              type="password"
+              name="password"
+              placeholder="••••••••"
+              autocomplete="current-password"
+            />
+          </label>
+          <button type="submit" class="secondary-button">Save &amp; connect</button>
+        </form>
+      </details>
+
+      <p class="form-result" data-ipasen-account-result="${escapeHtml(account.id)}"></p>
+    `;
+    list.append(card);
+  }
 }
 
 $$("[data-summary-scope]").forEach((button) => {
@@ -1250,6 +1501,293 @@ $("#chats-list").addEventListener("click", async (event) => {
     await refreshAll();
   } finally {
     button.disabled = false;
+  }
+});
+
+$("#ipasen-add-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $("#ipasen-add-submit");
+  const result = $("#ipasen-add-result");
+  const label = $("#ipasen-new-label").value.trim();
+  const username = $("#ipasen-new-username").value.trim();
+  const password = $("#ipasen-new-password").value;
+
+  button.disabled = true;
+  result.className = "form-result";
+  result.textContent = "Saving and connecting...";
+
+  try {
+    const saved = await api("/api/sources/ipasen/accounts", {
+      method: "POST",
+      body: JSON.stringify({ label, username, password, enabled: true }),
+    });
+    const connect = await api(
+      `/api/sources/ipasen/accounts/${encodeURIComponent(saved.account.id)}/connect`,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+    $("#ipasen-new-label").value = "";
+    $("#ipasen-new-username").value = "";
+    $("#ipasen-new-password").value = "";
+    if (connect.twoFactorRequired) {
+      result.textContent = `2FA code required (sent to ${connect.sentTo || "your device"}). Enter the code on the left.`;
+    } else {
+      result.textContent = `Connected. Found ${connect.account?.children?.length || 0} child(ren).`;
+    }
+    await refreshAll();
+  } catch (err) {
+    result.className = "form-result error-text";
+    result.textContent = err instanceof Error ? err.message : String(err);
+    await refreshAll().catch(() => {});
+  } finally {
+    button.disabled = false;
+  }
+});
+
+function buildAccountChildrenPatch(accountId, mutate) {
+  const account = state.ipasenAccounts.find((a) => a.id === accountId);
+  if (!account) return null;
+  const children = account.children.map((child) => ({
+    key: child.key,
+    displayName: child.displayName,
+    enabled: child.enabled,
+    centres: child.centres.map((centre) => ({
+      enrollment: centre.enrollment,
+      enabled: centre.enabled,
+    })),
+  }));
+  mutate(children);
+  return children;
+}
+
+$("#ipasen-accounts-list").addEventListener("change", async (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement)) return;
+  const accountId = target.dataset.accountId;
+  if (!accountId) return;
+
+  try {
+    if ("ipasenAccountToggle" in target.dataset) {
+      await api(`/api/sources/ipasen/accounts/${encodeURIComponent(accountId)}`, {
+        method: "PUT",
+        body: JSON.stringify({ enabled: target.checked }),
+      });
+      await refreshAll();
+      return;
+    }
+
+    if ("ipasenChildToggle" in target.dataset) {
+      const childKey = target.dataset.childKey;
+      const children = buildAccountChildrenPatch(accountId, (list) => {
+        const child = list.find((c) => c.key === childKey);
+        if (child) child.enabled = target.checked;
+      });
+      if (!children) return;
+      await api(`/api/sources/ipasen/accounts/${encodeURIComponent(accountId)}`, {
+        method: "PUT",
+        body: JSON.stringify({ children }),
+      });
+      await refreshAll();
+      return;
+    }
+
+    if ("ipasenCentreToggle" in target.dataset) {
+      const childKey = target.dataset.childKey;
+      const enrollment = target.dataset.enrollment;
+      const children = buildAccountChildrenPatch(accountId, (list) => {
+        const child = list.find((c) => c.key === childKey);
+        const centre = child?.centres.find((c) => c.enrollment === enrollment);
+        if (centre) centre.enabled = target.checked;
+      });
+      if (!children) return;
+      await api(`/api/sources/ipasen/accounts/${encodeURIComponent(accountId)}`, {
+        method: "PUT",
+        body: JSON.stringify({ children }),
+      });
+      await refreshAll();
+    }
+  } catch (err) {
+    const out = document.querySelector(`[data-ipasen-account-result="${CSS.escape(accountId)}"]`);
+    if (out) {
+      out.className = "form-result error-text";
+      out.textContent = err instanceof Error ? err.message : String(err);
+    }
+    await refreshAll().catch(() => {});
+  }
+});
+
+$("#ipasen-accounts-list").addEventListener("click", async (event) => {
+  const button = event.target;
+  if (!(button instanceof HTMLButtonElement)) return;
+
+  if (button.dataset.ipasenConnect) {
+    const accountId = button.dataset.ipasenConnect;
+    const out = document.querySelector(`[data-ipasen-account-result="${CSS.escape(accountId)}"]`);
+    button.disabled = true;
+    if (out) {
+      out.className = "form-result";
+      out.textContent = "Connecting...";
+    }
+    try {
+      const res = await api(
+        `/api/sources/ipasen/accounts/${encodeURIComponent(accountId)}/connect`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      await refreshAll();
+      const refreshedOut = document.querySelector(
+        `[data-ipasen-account-result="${CSS.escape(accountId)}"]`,
+      );
+      if (refreshedOut) {
+        refreshedOut.className = "form-result";
+        refreshedOut.textContent = res.twoFactorRequired
+          ? `2FA code sent to ${res.sentTo || "your device"}.`
+          : `Connected. Found ${res.account?.children?.length || 0} child(ren).`;
+      }
+    } catch (err) {
+      if (out) {
+        out.className = "form-result error-text";
+        out.textContent = err instanceof Error ? err.message : String(err);
+      }
+      await refreshAll().catch(() => {});
+    } finally {
+      button.disabled = false;
+    }
+    return;
+  }
+
+  if (button.dataset.ipasenSync) {
+    const accountId = button.dataset.ipasenSync;
+    const out = document.querySelector(`[data-ipasen-account-result="${CSS.escape(accountId)}"]`);
+    button.disabled = true;
+    if (out) {
+      out.className = "form-result";
+      out.textContent = "Syncing...";
+    }
+    try {
+      const res = await api(
+        `/api/sources/ipasen/accounts/${encodeURIComponent(accountId)}/sync`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      await refreshAll();
+      const refreshedOut = document.querySelector(
+        `[data-ipasen-account-result="${CSS.escape(accountId)}"]`,
+      );
+      if (refreshedOut) {
+        refreshedOut.className = "form-result";
+        refreshedOut.textContent = `Synced: ${res.collected || 0} new item(s) collected.`;
+      }
+    } catch (err) {
+      if (out) {
+        out.className = "form-result error-text";
+        out.textContent = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      button.disabled = false;
+    }
+    return;
+  }
+
+  if (button.dataset.ipasenDelete) {
+    const accountId = button.dataset.ipasenDelete;
+    button.disabled = true;
+    try {
+      await api(`/api/sources/ipasen/accounts/${encodeURIComponent(accountId)}`, {
+        method: "DELETE",
+      });
+      await refreshAll();
+    } finally {
+      button.disabled = false;
+    }
+    return;
+  }
+
+  if ("ipasenSaveName" in button.dataset) {
+    const accountId = button.dataset.accountId;
+    const childKey = button.dataset.childKey;
+    const input = document.querySelector(
+      `input[data-ipasen-child-name][data-account-id="${CSS.escape(accountId)}"][data-child-key="${CSS.escape(childKey)}"]`,
+    );
+    if (!input) return;
+    const displayName = input.value.trim();
+    if (!displayName) return;
+
+    const children = buildAccountChildrenPatch(accountId, (list) => {
+      const child = list.find((c) => c.key === childKey);
+      if (child) child.displayName = displayName;
+    });
+    if (!children) return;
+    button.disabled = true;
+    try {
+      await api(`/api/sources/ipasen/accounts/${encodeURIComponent(accountId)}`, {
+        method: "PUT",
+        body: JSON.stringify({ children }),
+      });
+      await refreshAll();
+    } finally {
+      button.disabled = false;
+    }
+  }
+});
+
+$("#ipasen-accounts-list").addEventListener("submit", async (event) => {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement)) return;
+
+  if (form.dataset.ipasenOtpForm) {
+    event.preventDefault();
+    const accountId = form.dataset.ipasenOtpForm;
+    const code = form.querySelector('input[name="code"]').value.trim();
+    const trustDevice = form.querySelector('input[name="trustDevice"]').checked;
+    const result = form.querySelector("[data-ipasen-otp-result]");
+    const submitBtn = form.querySelector('button[type="submit"]');
+
+    submitBtn.disabled = true;
+    result.className = "form-result";
+    result.textContent = "Verifying...";
+
+    try {
+      await api(`/api/sources/ipasen/accounts/${encodeURIComponent(accountId)}/verify-2fa`, {
+        method: "POST",
+        body: JSON.stringify({ code, trustDevice }),
+      });
+      await refreshAll();
+    } catch (err) {
+      result.className = "form-result error-text";
+      result.textContent = err instanceof Error ? err.message : String(err);
+    } finally {
+      submitBtn.disabled = false;
+    }
+    return;
+  }
+
+  if (form.dataset.ipasenCredsForm) {
+    event.preventDefault();
+    const accountId = form.dataset.ipasenCredsForm;
+    const username = form.querySelector('input[name="username"]').value.trim();
+    const password = form.querySelector('input[name="password"]').value;
+    const out = document.querySelector(`[data-ipasen-account-result="${CSS.escape(accountId)}"]`);
+    const submitBtn = form.querySelector('button[type="submit"]');
+
+    submitBtn.disabled = true;
+    if (out) {
+      out.className = "form-result";
+      out.textContent = "Updating credentials...";
+    }
+
+    try {
+      await api(`/api/sources/ipasen/accounts/${encodeURIComponent(accountId)}/connect`, {
+        method: "POST",
+        body: JSON.stringify({ username, ...(password ? { password } : {}) }),
+      });
+      await refreshAll();
+    } catch (err) {
+      if (out) {
+        out.className = "form-result error-text";
+        out.textContent = err instanceof Error ? err.message : String(err);
+      }
+      await refreshAll().catch(() => {});
+    } finally {
+      submitBtn.disabled = false;
+    }
   }
 });
 

@@ -49,6 +49,8 @@ import {
   type AppSettings,
 } from "./db/database.js";
 import { getLatestQr, getRuntimeState } from "./runtimeState.js";
+import { getSourcesHealth } from "./sources/registry.js";
+import { handleIpasenRoute } from "./sources/ipasen/routes.js";
 import QRCode from "qrcode";
 
 const publicDir = path.join(process.cwd(), "public");
@@ -234,8 +236,8 @@ function tryServeStatic(url: URL, res: http.ServerResponse): boolean {
   return true;
 }
 
-export function startServer(): http.Server {
-  const server = http.createServer(async (req, res) => {
+export function createServer(): http.Server {
+  return http.createServer(async (req, res) => {
     const url = getUrl(req);
 
     if (req.method === "GET" && url.pathname === "/health") {
@@ -349,6 +351,15 @@ export function startServer(): http.Server {
       return;
     }
 
+    if (
+      await handleIpasenRoute(req, res, url, {
+        readJsonBody,
+        sendJson,
+      })
+    ) {
+      return;
+    }
+
     if (req.method === "GET" && url.pathname === "/api/status") {
       const settings = getSettings();
       const runtime = getRuntimeState();
@@ -356,6 +367,7 @@ export function startServer(): http.Server {
       sendJson(res, 200, {
         status: "ok",
         runtime,
+        sources: getSourcesHealth(),
         qrAvailable: Boolean(getLatestQr()),
         summarizationEnabled: settings.summarizationEnabled,
         uptimeSeconds: Math.floor(
@@ -619,9 +631,12 @@ export function startServer(): http.Server {
 
     sendJson(res, 404, { status: "not_found" });
   });
+}
 
-  server.listen(config.port, () => {
-    appLogger.info("HTTP server listening", { port: config.port });
+export function startServer(port = config.port): http.Server {
+  const server = createServer();
+  server.listen(port, () => {
+    appLogger.info("HTTP server listening", { port });
   });
 
   return server;

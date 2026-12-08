@@ -32,11 +32,12 @@
           <span class="brand-mark">m</span>
           <div>
             <strong>musup</strong>
-            <small>WhatsApp digest control</small>
+            <small>Digest control</small>
           </div>
         </div>
         <nav class="nav">
           <button class="nav-item active" data-view="whatsapp">Whatsapp</button>
+          <button class="nav-item" data-view="ipasen">iPasen</button>
           <button class="nav-item" data-view="config">Config</button>
           <button class="nav-item" data-view="summaries">Summaries</button>
           <button class="nav-item" data-view="monitor">Monitor</button>
@@ -104,6 +105,93 @@
                   <span>Last backfill</span>
                   <strong id="monitor-last-backfill">-</strong>
                 </div>
+              </article>
+            </aside>
+          </div>
+        </section>
+
+        <section class="view" id="view-ipasen">
+          <div class="whatsapp-grid ipasen-grid">
+            <article class="panel ipasen-accounts-panel">
+              <div class="panel-heading">
+                <div>
+                  <p class="eyebrow">Read-only school source</p>
+                  <h2>Accounts, children &amp; centres</h2>
+                </div>
+              </div>
+              <p class="muted">
+                Toggle each child and each school or centre (such as school, conservatorio, or EOI).
+                Passwords are write-only and never returned by the API.
+              </p>
+              <div id="ipasen-accounts-list" class="ipasen-accounts-list"></div>
+            </article>
+
+            <aside class="whatsapp-side">
+              <article class="panel">
+                <div class="panel-heading">
+                  <div>
+                    <p class="eyebrow">Source health</p>
+                    <h2 id="ipasen-health-label">Not configured</h2>
+                  </div>
+                  <span id="ipasen-health-pill" class="pill neutral">needs_setup</span>
+                </div>
+                <p id="ipasen-health-detail" class="muted">Add an iPasen account to get started.</p>
+                <div class="metric-row">
+                  <span>Last sync</span>
+                  <strong id="ipasen-last-sync">-</strong>
+                </div>
+                <p class="muted ipasen-privacy-note">
+                  Messages and notices may be summarized by your LLM. Grades, term grades, exams,
+                  absences, agenda events, authorizations and signatures are never sent to the LLM.
+                </p>
+              </article>
+
+              <article class="panel">
+                <h2>Add iPasen account</h2>
+                <form id="ipasen-add-form" class="ipasen-form">
+                  <label for="ipasen-new-label">
+                    <span>Account label</span>
+                    <input
+                      id="ipasen-new-label"
+                      name="label"
+                      type="text"
+                      placeholder="Mum"
+                      autocomplete="off"
+                      required
+                    />
+                  </label>
+                  <label for="ipasen-new-username">
+                    <span>iPasen username</span>
+                    <input
+                      id="ipasen-new-username"
+                      name="username"
+                      type="text"
+                      autocomplete="username"
+                      spellcheck="false"
+                      autocorrect="off"
+                      autocapitalize="off"
+                      enterkeyhint="next"
+                      required
+                    />
+                  </label>
+                  <label for="ipasen-new-password">
+                    <span>Password (write-only)</span>
+                    <input
+                      id="ipasen-new-password"
+                      name="password"
+                      type="password"
+                      autocomplete="current-password"
+                      enterkeyhint="done"
+                      required
+                    />
+                  </label>
+                  <div class="form-actions">
+                    <button id="ipasen-add-submit" class="primary-button" type="submit">
+                      Save &amp; connect
+                    </button>
+                  </div>
+                  <p id="ipasen-add-result" class="form-result"></p>
+                </form>
               </article>
             </aside>
           </div>
@@ -393,6 +481,14 @@
               <div class="metric-row">
                 <span>WhatsApp changed</span>
                 <strong id="whatsapp-changed">-</strong>
+              </div>
+              <div class="metric-row">
+                <span>WhatsApp source</span>
+                <strong id="source-health-whatsapp">-</strong>
+              </div>
+              <div class="metric-row">
+                <span>iPasen source</span>
+                <strong id="source-health-ipasen">-</strong>
               </div>
             </article>
           </div>

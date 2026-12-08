@@ -29,6 +29,16 @@ test("an unedited Discussed/Conclusions default prompt is upgraded to the reader
   assert.match(template.sections.instructions, /most probably meant for them/);
 });
 
+test("an unedited WhatsApp-only reader default prompt upgrades to chats and school messages", () => {
+  const previous = JSON.parse(execFileSync("git", ["show", "243cfc6:musup/prompts/summary.json"], { encoding: "utf8" }));
+  const dir = path.join(process.env.DATA_DIR!, "prompts");
+  fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify({ ...previous, version: 8 }));
+
+  const template = getPromptTemplate();
+  assert.equal(template.version, 9);
+  assert.match(template.sections.instructions, /chats and school messages/);
+});
+
 test("an edited prompt is left alone", () => {
   const dir = path.join(process.env.DATA_DIR!, "prompts");
   const edited = { version: 9, sections: { instructions: "mine", outputFormat: "", perChatTemplate: "", transcriptIntro: "" } };

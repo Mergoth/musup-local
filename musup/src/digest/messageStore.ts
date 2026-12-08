@@ -3,6 +3,12 @@ import path from "path";
 import { config } from "../config.js";
 import { appLogger } from "../appLogger.js";
 import type { WhatsappMessage } from "./types.js";
+import type {
+  SourceAttachment,
+  SourceId,
+  SourceItemFacts,
+  SourceItemKind,
+} from "../sources/types.js";
 import { getSubscribedChatJids } from "../db/database.js";
 import { purgeMediaItems } from "../media/mediaStore.js";
 
@@ -28,6 +34,57 @@ function getProcessedIds(): Set<string> {
   return processedIds;
 }
 
+const VALID_KINDS = new Set<SourceItemKind>([
+  "message",
+  "picture",
+  "voice",
+  "notice",
+  "grade",
+  "term_grade",
+  "activity",
+  "absence",
+  "event",
+  "authorization",
+  "signature",
+]);
+
+function inferSource(raw: unknown): SourceId {
+  return raw === "ipasen" ? "ipasen" : "whatsapp";
+}
+
+function inferKind(raw: unknown, messageType: string): SourceItemKind {
+  if (typeof raw === "string" && VALID_KINDS.has(raw as SourceItemKind)) {
+    return raw as SourceItemKind;
+  }
+  if (messageType === "imageMessage") return "picture";
+  if (messageType === "audioMessage") return "voice";
+  return "message";
+}
+
+function parseAttachments(raw: unknown): SourceAttachment[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const parsed = raw
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+    .map((item) => ({
+      name: typeof item.name === "string" ? item.name : "",
+      ...(typeof item.url === "string" ? { url: item.url } : {}),
+      ...(typeof item.mimeType === "string" ? { mimeType: item.mimeType } : {}),
+    }))
+    .filter((item) => Boolean(item.name));
+  return parsed.length > 0 ? parsed : undefined;
+}
+
+function parseFacts(raw: unknown): SourceItemFacts | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const facts: SourceItemFacts = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+      facts[k] = v;
+    }
+  }
+  return Object.keys(facts).length > 0 ? facts : undefined;
+}
+
 function parseMessageLine(
   line: string
 ): (Omit<WhatsappMessage, "chatLabel" | "messageDateUtc"> & { chatName?: string }) | null {
@@ -38,12 +95,18 @@ function parseMessageLine(
     const timestamp = typeof node.timestamp === "number" ? node.timestamp : 0;
     const text = typeof node.text === "string" ? node.text.trim() : "";
     const messageType = typeof node.messageType === "string" ? node.messageType : "unknown";
+    const source = inferSource(node.source);
+    const kind = inferKind(node.kind, messageType);
     // Pictures and voice notes may have no text; their content comes from media_items.
-    const isMedia = messageType === "imageMessage" || messageType === "audioMessage";
+    const isMedia =
+      source === "whatsapp" &&
+      (messageType === "imageMessage" || messageType === "audioMessage");
 
     if (!messageId || !chatJid || !timestamp || (!text && !isMedia)) return null;
 
     return {
+      source,
+      kind,
       messageId,
       chatJid,
       chatName: typeof node.chatName === "string" ? node.chatName : undefined,
@@ -53,6 +116,8 @@ function parseMessageLine(
       timestamp,
       messageType,
       text,
+      attachments: parseAttachments(node.attachments),
+      facts: parseFacts(node.facts),
     };
   } catch (err) {
     appLogger.warn("Failed to parse NDJSON line", err);
@@ -123,10 +188,10 @@ export function loadMessages(fromTs: number, toTs: number): WhatsappMessage[] {
   );
 
   const processed = getProcessedIds();
-  const subscribedChatJids = getSubscribedChatJids();
+  const subscribedChatJids = new Set(getSubscribedChatJids());
   const filtered = result
     .filter((m) => !processed.has(m.messageId))
-    .filter((m) => subscribedChatJids.includes(m.chatJid))
+    .filter((m) => (m.source ?? "whatsapp") !== "whatsapp" || subscribedChatJids.has(m.chatJid))
     .sort((a, b) => a.timestamp - b.timestamp);
 
   appLogger.info("Loaded messages for digest", {

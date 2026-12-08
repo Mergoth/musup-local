@@ -3,6 +3,7 @@ import path from "path";
 import { config } from "./config.js";
 import { appLogger } from "./appLogger.js";
 import type { NormalizedMessage } from "./normalize.js";
+import type { SourceItem } from "./sources/types.js";
 
 const messagesDir = path.join(config.dataDir, "messages");
 
@@ -40,34 +41,65 @@ function fileContainsMessage(filePath: string, messageId: string): boolean {
   }
 }
 
-export function appendMessage(
-  normalized: NormalizedMessage,
-  chatName: string
-): boolean {
-  const dateStr = utcDateString(normalized.timestamp);
-  const hourStr = utcHourString(normalized.timestamp);
+export function appendSourceItem(item: SourceItem): boolean {
+  const dateStr = utcDateString(item.timestamp);
+  const hourStr = utcHourString(item.timestamp);
   const dayDir = path.join(messagesDir, dateStr);
   const filePath = path.join(dayDir, `${hourStr}.ndjson`);
 
-  const record = {
-    messageId: normalized.messageId,
-    chatJid: normalized.chatJid,
-    chatName,
-    senderJid: normalized.senderJid ?? null,
-    senderName: normalized.senderName ?? null,
-    fromMe: normalized.fromMe,
-    timestamp: normalized.timestamp,
-    messageType: normalized.messageType,
-    text: normalized.text ?? "",
+  const record: Record<string, unknown> = {
+    source: item.source,
+    kind: item.kind,
+    messageId: item.id,
+    chatJid: item.threadId,
+    chatName: item.threadLabel,
+    senderJid: item.senderJid ?? null,
+    senderName: item.sender ?? null,
+    fromMe: Boolean(item.fromMe),
+    timestamp: item.timestamp,
+    messageType: item.messageType ?? item.kind,
+    text: item.text ?? "",
   };
+  if (item.attachments && item.attachments.length > 0) {
+    record.attachments = item.attachments;
+  }
+  if (item.facts && Object.keys(item.facts).length > 0) {
+    record.facts = item.facts;
+  }
 
   try {
     fs.mkdirSync(dayDir, { recursive: true });
-    if (fileContainsMessage(filePath, normalized.messageId)) return false;
+    if (fileContainsMessage(filePath, item.id)) return false;
     fs.appendFileSync(filePath, JSON.stringify(record) + "\n", "utf-8");
     return true;
   } catch (err) {
     appLogger.error("Failed to append message to file", { filePath, err });
     throw err;
   }
+}
+
+export function appendMessage(
+  normalized: NormalizedMessage,
+  chatName: string,
+): boolean {
+  const kind =
+    normalized.media?.kind === "picture" || normalized.messageType === "imageMessage"
+      ? "picture"
+      : normalized.media?.kind === "voice" || normalized.messageType === "audioMessage"
+        ? "voice"
+        : "message";
+
+  return appendSourceItem({
+    source: "whatsapp",
+    id: normalized.messageId,
+    threadId: normalized.chatJid,
+    threadLabel: chatName,
+    timestamp: normalized.timestamp,
+    sender: normalized.senderName,
+    kind,
+    text: normalized.text ?? "",
+    senderJid: normalized.senderJid,
+    fromMe: normalized.fromMe,
+    messageType: normalized.messageType,
+  });
 }

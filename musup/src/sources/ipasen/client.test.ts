@@ -1,0 +1,214 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  IPASEN_USER_AGENT,
+  IpasenAuthError,
+  IpasenClient,
+  IpasenTwoFactorRequiredError,
+  redactIpasenSecrets,
+  type IpasenSessionState,
+  type IpasenSessionStore,
+} from "./client.js";
+import {
+  FAKE_ANA_CONSERVATORIO,
+  FAKE_ANA_SCHOOL,
+  FAKE_PABLO_SCHOOL,
+  FakeIpasenApi,
+} from "./fakeApi.js";
+
+function memoryStore(initial: IpasenSessionState): {
+  store: IpasenSessionStore;
+  getState: () => IpasenSessionState;
+} {
+  let state: IpasenSessionState = { ...initial };
+  return {
+    store: {
+      load: () => ({ ...state }),
+      save: (patch) => {
+        state = { ...state, ...patch };
+      },
+    },
+    getState: () => ({ ...state }),
+  };
+}
+
+test("login sends official app user-agent and password grant, stores token", async () => {
+  const api = new FakeIpasenApi();
+  const { store, getState } = memoryStore({ username: "parent1", password: "secret-password" });
+  const client = new IpasenClient({ store, fetchImpl: api.createFetch() });
+
+  const result = await client.login();
+  assert.deepEqual(result, { ok: true });
+  assert.equal(getState().accessToken, "token-1");
+
+  const loginCall = api.calls[0]!;
+  assert.equal(loginCall.method, "POST");
+  assert.equal(loginCall.path, "security/oauth/token");
+  assert.equal(loginCall.headers["user-agent"], IPASEN_USER_AGENT);
+  const form = new URLSearchParams(loginCall.body);
+  assert.equal(form.get("grant_type"), "password");
+  assert.equal(form.get("scope"), "PASENDROID");
+  assert.equal(form.get("client_id"), "ipasen");
+});
+
+test("2FA challenge returns sentTo, verifies code with trustDevice, and reuses trusted token", async () => {
+  const api = new FakeIpasenApi();
+  api.require2fa = true;
+  const { store, getState } = memoryStore({ username: "parent1", password: "secret-password" });
+  const client = new IpasenClient({ store, fetchImpl: api.createFetch() });
+
+  const step1 = await client.login();
+  assert.equal(step1.ok, false);
+  if (step1.ok) throw new Error("expected 2FA");
+  assert.equal(step1.twoFactorRequired, true);
+  assert.equal(step1.sentTo, "SMS ***-***-789");
+  assert.equal(getState().pendingTwoFactorToken, api.pendingToken);
+
+  // Calling an endpoint before verifying throws IpasenTwoFactorRequiredError
+  await assert.rejects(() => client.getInfoSession(), IpasenTwoFactorRequiredError);
+
+  const step2 = await client.login("123456", true);
+  assert.deepEqual(step2, { ok: true });
+  assert.equal(getState().accessToken, "token-1");
+  assert.equal(getState().trustedTwoFactorToken, api.trustedToken);
+  assert.equal(getState().pendingTwoFactorToken, undefined);
+
+  // Subsequent login after clearing accessToken reuses trusted token with no 2FA prompt
+  store.save({ accessToken: undefined });
+  const relogin = await client.login();
+  assert.deepEqual(relogin, { ok: true });
+});
+
+test("token-renew header rotates stored access token and 401 triggers one re-login", async () => {
+  const api = new FakeIpasenApi();
+  api.renewTokenOnGet = "token-rotated-2";
+  const { store, getState } = memoryStore({
+    username: "parent1",
+    password: "secret-password",
+    accessToken: "stale-token",
+  });
+  const client = new IpasenClient({ store, fetchImpl: api.createFetch() });
+
+  api.expireTokenOnce = true;
+  const children = await client.getChildrenWithCentres();
+  assert.equal(children.length, 2);
+  assert.equal(getState().accessToken, "token-rotated-2");
+
+  const paths = api.calls.map((c) => `${c.method} ${c.path}`);
+  assert.equal(paths[0], "GET generales/info-session"); // 401
+  assert.equal(paths[1], "POST security/oauth/token"); // single re-login
+  assert.equal(paths[2], "GET generales/info-session"); // retried GET
+});
+
+test("login rejection redacts secrets and throws IpasenAuthError", async () => {
+  const api = new FakeIpasenApi();
+  api.loginStatus = 401;
+  const { store } = memoryStore({ username: "parent1", password: "super-secret-password" });
+  const client = new IpasenClient({ store, fetchImpl: api.createFetch() });
+
+  await assert.rejects(
+    () => client.login(),
+    (err: unknown) => {
+      assert.ok(err instanceof IpasenAuthError);
+      assert.doesNotMatch(err.message, /super-secret-password/);
+      return true;
+    },
+  );
+  assert.equal(
+    redactIpasenSecrets("Bearer tok123 password=abc secret-val", ["secret-val"]),
+    "Bearer [REDACTED] password=[REDACTED] [REDACTED]",
+  );
+});
+
+test("getChildrenWithCentres groups multiple centres under the same child", async () => {
+  const api = new FakeIpasenApi();
+  const { store } = memoryStore({ username: "parent1", password: "pw" });
+  const client = new IpasenClient({ store, fetchImpl: api.createFetch() });
+
+  const children = await client.getChildrenWithCentres();
+  assert.equal(children.length, 2);
+  const ana = children.find((c) => c.simpleName === "Ana")!;
+  const pablo = children.find((c) => c.simpleName === "Pablo")!;
+
+  assert.equal(ana.centres.length, 2);
+  assert.deepEqual(
+    ana.centres.map((c) => [c.enrollment, c.schoolName]),
+    [
+      [FAKE_ANA_SCHOOL, "CEIP Test"],
+      [FAKE_ANA_CONSERVATORIO, "Conservatorio Elemental"],
+    ],
+  );
+  assert.equal(pablo.centres.length, 1);
+  assert.equal(pablo.centres[0]!.enrollment, FAKE_PABLO_SCHOOL);
+});
+
+test("messages merge copies per child and readMessage extracts full text and attachments", async () => {
+  const api = new FakeIpasenApi();
+  const { store } = memoryStore({ username: "parent1", password: "pw" });
+  const client = new IpasenClient({ store, fetchImpl: api.createFetch() });
+
+  const names = new Map([
+    [FAKE_ANA_SCHOOL, "Ana"],
+    [FAKE_ANA_CONSERVATORIO, "Ana"],
+    [FAKE_PABLO_SCHOOL, "Pablo"],
+  ]);
+  const messages = await client.getMessages({ page: 1, enrollmentNames: names });
+  const excursion = messages.find((m) => m.id === 100)!;
+  assert.deepEqual(excursion.students, ["Ana", "Pablo"]);
+  assert.deepEqual(excursion.enrollments, [FAKE_ANA_SCHOOL, FAKE_PABLO_SCHOOL]);
+  assert.equal(excursion.unread, true);
+  assert.equal(excursion.text, "El martes vamos de excursión. Traed gorra y agua.");
+
+  const full = await client.readMessage(100, names);
+  assert.equal(full.subject, "Excursión");
+  assert.deepEqual(full.students, ["Ana", "Pablo"]);
+  assert.deepEqual(full.attachments, [
+    { name: "autorizacion.pdf", url: "https://example.org/autorizacion.pdf" },
+  ]);
+});
+
+test("read endpoints parse grades, term grades, subjects, tutor, absences, agenda, authorizations, signatures", async () => {
+  const api = new FakeIpasenApi();
+  const { store } = memoryStore({ username: "parent1", password: "pw" });
+  const client = new IpasenClient({ store, fetchImpl: api.createFetch() });
+
+  const grades = await client.getActivityGrades(FAKE_ANA_SCHOOL);
+  assert.equal(grades.length, 3);
+  const speaking = grades.find((g) => g.activity === "Speaking")!;
+  assert.equal(speaking.grade, 10);
+  assert.equal(speaking.criteriaGrades[0]!.grade, 10);
+  const exam = grades.find((g) => g.activity === "Unit 2 Exam")!;
+  assert.equal(exam.grade, undefined);
+
+  const termGrades = await client.getTermGrades(FAKE_ANA_SCHOOL);
+  assert.equal(termGrades[0]!.term, "1ª Evaluación");
+  assert.equal(termGrades[0]!.grades.length, 2);
+
+  const subjects = await client.getSubjects(FAKE_ANA_SCHOOL);
+  assert.ok(subjects.some((s) => s.subject === "Inglés"));
+
+  const tutor = await client.getTutor(FAKE_ANA_SCHOOL);
+  assert.equal(tutor.tutor, "García López, Laura");
+  assert.equal(tutor.teachers["Inglés"], "Molina");
+
+  const absences = await client.getAbsences(FAKE_ANA_SCHOOL);
+  assert.equal(absences.length, 2);
+  assert.equal(absences[0]!.justified, false);
+  assert.equal(absences[1]!.justified, true);
+
+  const agenda = await client.getAgenda("2026-12-09", "2026-12-23");
+  assert.equal(agenda[0]!.title, "Festivo local");
+
+  const auths = await client.getAuthorizations(FAKE_ANA_SCHOOL);
+  assert.equal(auths.filter((a) => !a.signed).length, 1);
+
+  const signatures = await client.getPendingSignatures();
+  assert.equal(signatures[0]!.id, "42");
+
+  // Confirm read-only: only POST was security/oauth/token
+  const posts = api.calls.filter((c) => c.method !== "GET");
+  assert.deepEqual(
+    posts.map((c) => c.path),
+    ["security/oauth/token"],
+  );
+});

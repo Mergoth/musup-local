@@ -1,4 +1,13 @@
+import type {
+  SourceAttachment,
+  SourceId,
+  SourceItemFacts,
+  SourceItemKind,
+} from "../sources/types.js";
+
 export type WhatsappMessage = {
+  source?: SourceId;
+  kind?: SourceItemKind;
   messageId: string;
   chatJid: string;
   chatLabel: string;
@@ -9,6 +18,8 @@ export type WhatsappMessage = {
   messageDateUtc: string;
   messageType: string;
   text: string;
+  attachments?: SourceAttachment[];
+  facts?: SourceItemFacts;
   // Set for pictures whose file is still on disk and can be sent with the digest.
   sendablePicture?: boolean;
   pictureFilePath?: string;
