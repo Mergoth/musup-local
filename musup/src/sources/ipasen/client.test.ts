@@ -242,6 +242,12 @@ test("activity.note takes precedence over diary_score.note and falls back only w
               diary_score: [{ note: "" }],
             },
             {
+              description_activity: "Prueba escrita",
+              note: "Sin Calificar",
+              note_array: [],
+              diary_score: [{ note: "" }],
+            },
+            {
               description_activity: "Legacy diary only",
               note: "",
               note_array: [],
@@ -259,6 +265,8 @@ test("activity.note takes precedence over diary_score.note and falls back only w
   assert.equal(grades.find((g) => g.activity === "Solfeo")!.grade, "7,5");
   assert.equal(grades.find((g) => g.activity === "Ritmo")!.grade, "Bien");
   assert.equal(grades.find((g) => g.activity === "Legacy diary only")!.grade, 9);
+  // Real data: "Sin Calificar" in the grade field means not graded yet.
+  assert.equal(grades.find((g) => g.activity === "Prueba escrita")!.grade, undefined);
 });
 
 test("absences classify J/I/R by type and fall back to motive/codejustification only when type is missing", async () => {

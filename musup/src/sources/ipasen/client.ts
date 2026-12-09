@@ -392,10 +392,14 @@ function normalizeEnrollment(value: unknown): string | undefined {
   return undefined;
 }
 
+// Real data marks an ungraded activity with the text "Sin Calificar" in the grade field.
+const UNGRADED_MARKERS = new Set(["sin calificar", "sin calificacion", "no calificado"]);
+
 function normalizeGradeValue(value: unknown): string | number | undefined {
   if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
   if (typeof value === "string") {
     const trimmed = value.trim();
+    if (UNGRADED_MARKERS.has(foldText(trimmed))) return undefined;
     return trimmed || undefined;
   }
   return undefined;
