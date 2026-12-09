@@ -1,8 +1,8 @@
 import { config } from "../config.js";
 import { appLogger } from "../appLogger.js";
-import { loadMessages, markProcessed } from "./messageStore.js";
+import { loadMessages, markProcessed, purgeOldMessages } from "./messageStore.js";
 import { buildPrompt } from "./promptBuilder.js";
-import { summarize } from "./llmClient.js";
+import { summarize as defaultSummarize } from "./llmClient.js";
 import { sendTelegramMessage, sendTelegramPhoto } from "./telegramClient.js";
 import {
   sendWhatsappImage,
@@ -10,9 +10,13 @@ import {
   telegramHtmlToWhatsappText,
 } from "../whatsappDelivery.js";
 import { deliverDigest, type DeliveryTarget } from "./digestDelivery.js";
-import type { DigestResult } from "./types.js";
-import { parseStructuredSummary, renderStructuredSummary } from "./structuredSummary.js";
-import { purgeOldMessages } from "./messageStore.js";
+import type { DigestResult, WhatsappMessage } from "./types.js";
+import {
+  parseStructuredSummary,
+  renderStructuredSummary,
+  type StructuredSummary,
+  type StructuredSummaryChat,
+} from "./structuredSummary.js";
 import { ensureMediaProcessed } from "../media/mediaWorker.js";
 import { deleteMediaFile, getMediaItems } from "../media/mediaStore.js";
 import { applyMediaText } from "../media/mediaText.js";
@@ -23,6 +27,66 @@ import {
   markDigestFinished,
   markDigestStarted,
 } from "../runtimeState.js";
+import { collectPolledSources } from "../sources/registry.js";
+import type { SourceItemKind } from "../sources/types.js";
+
+// Structured school facts (grades, exams, absences, events, authorizations, signatures)
+// are rendered directly without ever being sent to an LLM.
+const DETERMINISTIC_IPASEN_KINDS = new Set<SourceItemKind>([
+  "grade",
+  "term_grade",
+  "activity",
+  "absence",
+  "event",
+  "authorization",
+  "signature",
+]);
+
+export function isDeterministicDigestItem(message: WhatsappMessage): boolean {
+  return (
+    message.source === "ipasen" &&
+    Boolean(message.kind && DETERMINISTIC_IPASEN_KINDS.has(message.kind))
+  );
+}
+
+export function mergeDeterministicItems(
+  summary: StructuredSummary,
+  deterministicItems: WhatsappMessage[],
+): StructuredSummary {
+  if (deterministicItems.length === 0) return summary;
+
+  const chats: StructuredSummaryChat[] = summary.chats.map((chat) => ({
+    ...chat,
+    actionItems: [...chat.actionItems],
+    notes: [...chat.notes],
+    pictures: [...chat.pictures],
+  }));
+
+  for (const item of deterministicItems) {
+    let chat = chats.find((c) => c.chatJid === item.chatJid);
+    if (!chat) {
+      chat = {
+        chatJid: item.chatJid,
+        chatName: item.chatLabel,
+        actionItems: [],
+        notes: [],
+        pictures: [],
+      };
+      chats.push(chat);
+    }
+    if (item.text) {
+      chat.notes.push(item.text);
+    }
+  }
+
+  return { ...summary, chats };
+}
+
+export type RunDigestOptions = {
+  summarize?: (prompt: string) => Promise<string>;
+  targets?: DeliveryTarget[];
+  skipCollect?: boolean;
+};
 
 function safeRecordSummary(input: Parameters<typeof recordSummary>[0]): void {
   try {
@@ -36,11 +100,11 @@ function safeRecordSummary(input: Parameters<typeof recordSummary>[0]): void {
   }
 }
 
-export async function runDigest(): Promise<DigestResult> {
+export async function runDigest(options: RunDigestOptions = {}): Promise<DigestResult> {
   markDigestStarted();
-  const now = new Date();
   const settings = getSettings();
-  const from = new Date(now.getTime() - config.messageRetentionHours * 60 * 60 * 1000);
+  let now = new Date();
+  let from = new Date(now.getTime() - config.messageRetentionHours * 60 * 60 * 1000);
 
   try {
     if (!settings.summarizationEnabled) {
@@ -58,10 +122,7 @@ export async function runDigest(): Promise<DigestResult> {
       return result;
     }
 
-    const missing = [
-      !settings.llmApiKey ? "LLM API key" : null,
-      !settings.llmApiUrl ? "LLM API URL" : null,
-      !settings.llmModel ? "LLM model" : null,
+    const missingDelivery = [
       settings.telegramEnabled && !settings.telegramBotToken ? "Telegram bot token" : null,
       settings.telegramEnabled && settings.telegramChatIds.length === 0 ? "Telegram chat ID" : null,
       settings.whatsappDeliveryEnabled && !settings.whatsappDeliveryChatJid
@@ -69,8 +130,14 @@ export async function runDigest(): Promise<DigestResult> {
         : null,
     ].filter((value): value is string => Boolean(value));
 
-    if (missing.length > 0) {
-      throw new Error(`Cannot run digest. Missing: ${missing.join(", ")}`);
+    if (missingDelivery.length > 0 && !options.targets) {
+      throw new Error(`Cannot run digest. Missing: ${missingDelivery.join(", ")}`);
+    }
+
+    if (!options.skipCollect) {
+      await collectPolledSources();
+      now = new Date();
+      from = new Date(now.getTime() - config.messageRetentionHours * 60 * 60 * 1000);
     }
 
     appLogger.info("Running digest", {
@@ -85,11 +152,13 @@ export async function runDigest(): Promise<DigestResult> {
 
     const loadedMessages = loadMessages(
       Math.floor(from.getTime() / 1000),
-      Math.floor(now.getTime() / 1000)
+      Math.floor(now.getTime() / 1000) + 1,
     );
-    const messageIds = loadedMessages.map((message) => message.messageId);
-    await ensureMediaProcessed(messageIds);
-    const messages = applyMediaText(loadedMessages, getMediaItems(messageIds));
+    const whatsappMessageIds = loadedMessages
+      .filter((message) => (message.source ?? "whatsapp") === "whatsapp")
+      .map((message) => message.messageId);
+    await ensureMediaProcessed(whatsappMessageIds);
+    const messages = applyMediaText(loadedMessages, getMediaItems(whatsappMessageIds));
 
     if (messages.length === 0) {
       appLogger.info("No new messages in window");
@@ -108,34 +177,65 @@ export async function runDigest(): Promise<DigestResult> {
       return result;
     }
 
-    const prompt = buildPrompt(messages, from, now);
-    const rawSummary = await summarize(prompt);
-    const structured = parseStructuredSummary(rawSummary);
+    const deterministicMessages = messages.filter(isDeterministicDigestItem);
+    const llmMessages = messages.filter((message) => !isDeterministicDigestItem(message));
+
+    let structured: StructuredSummary = {
+      askedText: "asks",
+      emptySummaryText: "No meaningful updates",
+      chats: [],
+    };
+
+    if (llmMessages.length > 0) {
+      if (!options.summarize) {
+        const missingLlm = [
+          !settings.llmApiKey ? "LLM API key" : null,
+          !settings.llmApiUrl ? "LLM API URL" : null,
+          !settings.llmModel ? "LLM model" : null,
+        ].filter((value): value is string => Boolean(value));
+        if (missingLlm.length > 0) {
+          throw new Error(`Cannot run digest. Missing: ${missingLlm.join(", ")}`);
+        }
+      }
+
+      const prompt = buildPrompt(llmMessages, from, now);
+      const summarizeFn = options.summarize ?? defaultSummarize;
+      const rawSummary = await summarizeFn(prompt);
+      structured = parseStructuredSummary(rawSummary);
+    }
+
+    structured = mergeDeterministicItems(structured, deterministicMessages);
     const summary = renderStructuredSummary(structured);
 
-    const targets: DeliveryTarget[] = [];
-    if (settings.telegramEnabled) {
-      targets.push({
-        name: "telegram",
-        sendText: (html) => sendTelegramMessage(html),
-        sendPhoto: (photo, caption) => sendTelegramPhoto(photo, caption),
-      });
-    } else {
-      recordEvent("info", "telegram.skipped", "Telegram delivery skipped because it is disabled");
-    }
-    if (settings.whatsappDeliveryEnabled) {
-      const jid = settings.whatsappDeliveryChatJid;
-      targets.push({
-        name: "whatsapp",
-        sendText: async (html) => {
-          await sendWhatsappText(jid, telegramHtmlToWhatsappText(html));
-        },
-        sendPhoto: async (photo, caption) => {
-          await sendWhatsappImage(jid, photo, caption);
-        },
-      });
-    } else {
-      recordEvent("info", "whatsapp.delivery_skipped", "WhatsApp delivery skipped because it is disabled");
+    const targets: DeliveryTarget[] = options.targets ?? [];
+    if (!options.targets) {
+      if (settings.telegramEnabled) {
+        targets.push({
+          name: "telegram",
+          sendText: (html) => sendTelegramMessage(html),
+          sendPhoto: (photo, caption) => sendTelegramPhoto(photo, caption),
+        });
+      } else {
+        recordEvent("info", "telegram.skipped", "Telegram delivery skipped because it is disabled");
+      }
+      if (settings.whatsappDeliveryEnabled) {
+        const jid = settings.whatsappDeliveryChatJid;
+        targets.push({
+          name: "whatsapp",
+          sendText: async (html) => {
+            await sendWhatsappText(jid, telegramHtmlToWhatsappText(html));
+          },
+          sendPhoto: async (photo, caption) => {
+            await sendWhatsappImage(jid, photo, caption);
+          },
+        });
+      } else {
+        recordEvent(
+          "info",
+          "whatsapp.delivery_skipped",
+          "WhatsApp delivery skipped because it is disabled",
+        );
+      }
     }
 
     const delivery = await deliverDigest(structured, messages, targets);
@@ -146,7 +246,7 @@ export async function runDigest(): Promise<DigestResult> {
     ) {
       throw new Error("Digest delivery failed for every chat");
     }
-    if (settings.whatsappDeliveryEnabled) {
+    if (!options.targets && settings.whatsappDeliveryEnabled) {
       recordEvent("info", "whatsapp.delivery_sent", "WhatsApp digest delivered", {
         jid: settings.whatsappDeliveryChatJid,
       });

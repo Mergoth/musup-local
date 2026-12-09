@@ -1,0 +1,773 @@
+import crypto from "crypto";
+import { appLogger } from "../../appLogger.js";
+import {
+  getSourceSeenPayload,
+  hasSourceSeen,
+  markManySourceSeen,
+  recordEvent,
+} from "../../db/database.js";
+import type { Source, SourceEmit, SourceHealth, SourceItem } from "../types.js";
+import {
+  IpasenAuthError,
+  IpasenClient,
+  IpasenTwoFactorRequiredError,
+  formatIsoDate,
+  mergeMessageCopies,
+  parseSpanishDate,
+  redactIpasenSecrets,
+  type IpasenActivityGrade,
+  type IpasenTermGradePeriod,
+} from "./client.js";
+import {
+  getIpasenAccount,
+  listIpasenAccounts,
+  updateIpasenAccountState,
+  type IpasenAccountConfig,
+  type IpasenCentreConfig,
+  type IpasenChildConfig,
+  type PublicIpasenAccount,
+} from "./configStore.js";
+import { createFileSessionStore, readIpasenCredentials } from "./credentialsStore.js";
+
+const SOURCE_ID = "ipasen" as const;
+const FIRST_RUN_DAYS = 14;
+const AGENDA_DAYS_AHEAD = 14;
+
+export type IpasenClientFactory = (accountId: string) => IpasenClient;
+
+let clientFactory: IpasenClientFactory = (accountId) =>
+  new IpasenClient({ store: createFileSessionStore(accountId) });
+
+export function setIpasenClientFactory(factory: IpasenClientFactory): void {
+  clientFactory = factory;
+}
+
+export function resetIpasenClientFactory(): void {
+  clientFactory = (accountId) =>
+    new IpasenClient({ store: createFileSessionStore(accountId) });
+}
+
+function sha1Short(input: unknown): string {
+  return crypto.createHash("sha1").update(JSON.stringify(input)).digest("hex").slice(0, 16);
+}
+
+function addUtcDays(date: Date, days: number): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + days));
+}
+
+function utcDayStart(date: Date): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+}
+
+function parseAuthorizationPeriodDate(period: string | undefined): Date | undefined {
+  if (!period) return undefined;
+  const matches = period.match(/\d{2}\/\d{2}\/\d{4}/g);
+  if (!matches || matches.length === 0) return undefined;
+  return parseSpanishDate(matches[matches.length - 1]);
+}
+
+function threadForCentre(
+  child: IpasenChildConfig,
+  centre: IpasenCentreConfig,
+): { threadId: string; threadLabel: string } {
+  const hasMultipleCentres = child.centres.length > 1;
+  const suffix = hasMultipleCentres
+    ? centre.schoolName || centre.unit || centre.course
+    : centre.unit || centre.schoolName || centre.course;
+  const labelCore = suffix ? `${child.displayName} · ${suffix}` : child.displayName;
+  return {
+    threadId: `ipasen:enrollment:${centre.enrollment}`,
+    threadLabel: `${labelCore} (iPasen)`,
+  };
+}
+
+function formatGradeValue(row: IpasenActivityGrade): string {
+  const criteriaValues = row.criteriaGrades.map((c) => String(c.grade));
+  if (row.grade !== undefined && row.grade !== null && String(row.grade) !== "") {
+    if (criteriaValues.length > 0) {
+      return `${row.grade} (criteria: ${criteriaValues.join(", ")})`;
+    }
+    return String(row.grade);
+  }
+  if (criteriaValues.length > 0) {
+    return `criteria: ${criteriaValues.join(", ")}`;
+  }
+  return "";
+}
+
+function formatTermGradesDiff(
+  period: IpasenTermGradePeriod,
+  previous: Record<string, string> | undefined,
+): string {
+  if (!previous) {
+    const list = period.grades.map((g) => `${g.subject} ${g.grade}`).join(", ");
+    return `📘 ${period.term}: ${list}`;
+  }
+
+  const parts: string[] = [];
+  for (const g of period.grades) {
+    const oldVal = previous[g.subject];
+    if (oldVal === undefined) {
+      parts.push(`${g.subject} ${g.grade}`);
+    } else if (oldVal !== g.grade) {
+      parts.push(`${g.subject} changed ${oldVal} → ${g.grade}`);
+    }
+  }
+  if (parts.length === 0) {
+    const list = period.grades.map((g) => `${g.subject} ${g.grade}`).join(", ");
+    return `📘 ${period.term}: ${list}`;
+  }
+  return `📘 ${period.term}: ${parts.join(", ")}`;
+}
+
+function formatErrorForEvent(accountId: string, err: unknown): string {
+  const creds = readIpasenCredentials(accountId);
+  const raw = err instanceof Error ? err.message : String(err);
+  return redactIpasenSecrets(raw, [
+    creds?.password,
+    creds?.accessToken,
+    creds?.trustedTwoFactorToken,
+    creds?.pendingTwoFactorToken,
+  ]);
+}
+
+export async function connectIpasenAccount(
+  accountId: string,
+  options: { code2fa?: string; trustDevice?: boolean } = {},
+): Promise<
+  | { ok: true; account: PublicIpasenAccount }
+  | { ok: false; twoFactorRequired: true; sentTo?: string; message?: string; account: PublicIpasenAccount }
+> {
+  const existing = getIpasenAccount(accountId);
+  if (!existing) throw new Error("iPasen account not found");
+
+  const client = clientFactory(accountId);
+  try {
+    const loginResult = await client.login(options.code2fa ?? "", options.trustDevice ?? true);
+    if (!loginResult.ok) {
+      const updated = updateIpasenAccountState(accountId, {
+        status: "needs_login",
+        statusDetail: loginResult.sentTo
+          ? `2FA code required (sent to ${loginResult.sentTo})`
+          : "2FA code required",
+        pendingTwoFactorSentTo: loginResult.sentTo ?? "phone/email",
+      });
+      recordEvent("info", "ipasen.2fa_required", "iPasen 2FA verification required", {
+        accountId,
+        sentTo: loginResult.sentTo,
+      });
+      return {
+        ok: false,
+        twoFactorRequired: true,
+        sentTo: loginResult.sentTo,
+        message: loginResult.message,
+        account: updated,
+      };
+    }
+
+    const discovered = await client.getChildrenWithCentres();
+    const updated = updateIpasenAccountState(accountId, {
+      status: "ok",
+      statusDetail: "Connected",
+      pendingTwoFactorSentTo: undefined,
+      lastConnectedAt: new Date().toISOString(),
+      discoveredChildren: discovered,
+    });
+    recordEvent("info", "ipasen.connected", "iPasen account connected", {
+      accountId,
+      children: updated.children.length,
+    });
+    return { ok: true, account: updated };
+  } catch (err) {
+    const message = formatErrorForEvent(accountId, err);
+    const isAuth =
+      err instanceof IpasenTwoFactorRequiredError || err instanceof IpasenAuthError;
+    updateIpasenAccountState(accountId, {
+      status: isAuth ? "needs_login" : "error",
+      statusDetail: message,
+      ...(err instanceof IpasenTwoFactorRequiredError
+        ? { pendingTwoFactorSentTo: err.sentTo }
+        : {}),
+    });
+    recordEvent("error", "ipasen.connect_failed", "iPasen connection failed", {
+      accountId,
+      error: message,
+    });
+    throw new Error(message);
+  }
+}
+
+export async function collectIpasenAccount(
+  account: IpasenAccountConfig,
+  options: { now?: Date; emit?: SourceEmit } = {},
+): Promise<SourceItem[]> {
+  if (!account.enabled) return [];
+
+  const activeCentres: Array<{ child: IpasenChildConfig; centre: IpasenCentreConfig }> = [];
+  const enrollmentNames = new Map<string, string>();
+  for (const child of account.children) {
+    for (const centre of child.centres) {
+      enrollmentNames.set(centre.enrollment, child.displayName);
+      if (child.enabled && centre.enabled) {
+        activeCentres.push({ child, centre });
+      }
+    }
+  }
+
+  if (activeCentres.length === 0) return [];
+
+  const now = options.now ?? new Date();
+  const today = utcDayStart(now);
+  const cutoffDate = addUtcDays(today, -FIRST_RUN_DAYS);
+  const baseTs = Math.floor(now.getTime() / 1000);
+  let seq = 0;
+  const nextTs = () => baseTs + Math.floor(seq++ / 1000);
+
+  const client = clientFactory(account.id);
+  const items: SourceItem[] = [];
+  const pendingSeen: Array<{ itemId: string; payload?: string }> = [];
+  const pendingSeenKeys = new Set<string>();
+  const pendingPayloads = new Map<string, string>();
+
+  const isSeen = (key: string): boolean =>
+    pendingSeenKeys.has(key) || hasSourceSeen(SOURCE_ID, key);
+  const getSeenPayload = (key: string): string | undefined =>
+    pendingPayloads.has(key) ? pendingPayloads.get(key) : getSourceSeenPayload(SOURCE_ID, key);
+  const queueSeen = (itemId: string, payload?: string): void => {
+    pendingSeenKeys.add(itemId);
+    if (payload !== undefined) pendingPayloads.set(itemId, payload);
+    pendingSeen.push({ itemId, payload });
+  };
+
+  const schoolThreadId = `ipasen:account:${account.id}:school`;
+  const schoolThreadLabel = `School · ${account.label} (iPasen)`;
+  const accountBaselineKey = `${account.id}:baseline:account`;
+  const isAccountFirstRun = !isSeen(accountBaselineKey);
+
+  try {
+    // 1. Home screen: notices + signature inbox counter
+    const home = await client.getHome();
+    for (const notice of home.processes) {
+      const seenKey = `${account.id}:notice:${notice.id}`;
+      if (isSeen(seenKey)) continue;
+      queueSeen(seenKey);
+
+      const noticeDate =
+        parseSpanishDate(notice.endDate) ?? parseSpanishDate(notice.date);
+      if (isAccountFirstRun && (!noticeDate || noticeDate.getTime() < cutoffDate.getTime())) {
+        continue;
+      }
+
+      const textParts = [notice.title, notice.message, notice.text].filter(Boolean);
+      items.push({
+        source: SOURCE_ID,
+        id: `ipasen:${seenKey}`,
+        threadId: schoolThreadId,
+        threadLabel: schoolThreadLabel,
+        timestamp: nextTs(),
+        sender: "iPasen",
+        kind: "notice",
+        text: textParts.join("\n"),
+        facts: { noticeId: notice.id, title: notice.title },
+      });
+    }
+
+    // 2. Pending signatures (info only; fallback to home counter on timeout/error)
+    if (home.pendingSignaturesCount > 0) {
+      try {
+        const docs = await client.getPendingSignatures();
+        for (const doc of docs) {
+          const seenKey = `${account.id}:sign:${doc.id}`;
+          if (isSeen(seenKey)) continue;
+          queueSeen(seenKey);
+
+          const docDate = parseSpanishDate(doc.date);
+          if (isAccountFirstRun && (!docDate || docDate.getTime() < cutoffDate.getTime())) {
+            continue;
+          }
+
+          items.push({
+            source: SOURCE_ID,
+            id: `ipasen:${seenKey}`,
+            threadId: schoolThreadId,
+            threadLabel: schoolThreadLabel,
+            timestamp: nextTs(),
+            sender: doc.sentBy || "School",
+            kind: "signature",
+            text: `✍️ Document to sign (iPasen): "${doc.document}"${doc.sentBy ? ` from ${doc.sentBy}` : ""}`,
+            facts: {
+              signatureId: doc.id,
+              document: doc.document,
+              ...(doc.sentBy ? { sentBy: doc.sentBy } : {}),
+            },
+          });
+        }
+      } catch (sigErr) {
+        appLogger.warn("iPasen signature inbox failed, falling back to home counter", {
+          accountId: account.id,
+          error: formatErrorForEvent(account.id, sigErr),
+        });
+        const fallbackKey = `${account.id}:signatures:${formatIsoDate(today)}:${home.pendingSignaturesCount}`;
+        if (!isSeen(fallbackKey)) {
+          queueSeen(fallbackKey);
+          items.push({
+            source: SOURCE_ID,
+            id: `ipasen:${fallbackKey}`,
+            threadId: schoolThreadId,
+            threadLabel: schoolThreadLabel,
+            timestamp: nextTs(),
+            sender: "iPasen",
+            kind: "signature",
+            text: `✍️ ${home.pendingSignaturesCount} document(s) pending signature in iPasen (inbox unavailable; check the app)`,
+            facts: { pendingCount: home.pendingSignaturesCount, fallback: true },
+          });
+        }
+      }
+    }
+
+    // 3. Messages (merged per child, filtered to enabled children & centres, last 14 days on first run)
+    const activeEnrollments = new Set(activeCentres.map((ac) => ac.centre.enrollment));
+    const rawCopies: Array<Record<string, unknown>> = [];
+    for (let page = 1; page <= 40; page += 1) {
+      const batch = await client.getMessagesPage(page);
+      if (batch.length === 0) break;
+      rawCopies.push(...batch);
+
+      const dated = batch
+        .map((m) => parseSpanishDate(typeof m.date === "string" ? m.date : undefined))
+        .filter((d): d is Date => Boolean(d));
+      if (dated.length > 0 && dated.every((d) => d.getTime() < cutoffDate.getTime())) {
+        break;
+      }
+    }
+
+    const mergedMessages = mergeMessageCopies(rawCopies, enrollmentNames);
+    for (const msg of mergedMessages) {
+      const msgDate = parseSpanishDate(msg.date);
+      if (msgDate && msgDate.getTime() < cutoffDate.getTime()) continue;
+
+      const matching = activeCentres.filter((ac) =>
+        msg.enrollments.includes(ac.centre.enrollment),
+      );
+      if (matching.length === 0) continue;
+
+      const seenKey = `${account.id}:msg:${msg.id}`;
+      if (isSeen(seenKey)) continue;
+
+      let fullText = msg.text;
+      let attachments: { name: string; url?: string }[] = [];
+      if (msg.hasAttachments || !fullText) {
+        try {
+          const full = await client.readMessage(msg.id, enrollmentNames);
+          if (full.text) fullText = full.text;
+          attachments = full.attachments;
+        } catch {
+          // Keep preview text from comunicaciones if conversation lookup fails.
+        }
+      }
+
+      const attachmentLine =
+        attachments.length > 0
+          ? `\n📎 ${attachments.map((a) => a.name).join(", ")}`
+          : msg.hasAttachments
+            ? "\n📎 (has attachments)"
+            : "";
+
+      let threadId: string;
+      let threadLabel: string;
+      if (matching.length === 1) {
+        ({ threadId, threadLabel } = threadForCentre(matching[0]!.child, matching[0]!.centre));
+      } else {
+        const uniqueChildren = [
+          ...new Map(matching.map((m) => [m.child.key, m.child])).values(),
+        ];
+        if (uniqueChildren.length === 1) {
+          const onlyChild = uniqueChildren[0]!;
+          threadId = `ipasen:child:${onlyChild.key}`;
+          threadLabel = `${onlyChild.displayName} (iPasen)`;
+        } else {
+          const childKeys = uniqueChildren.map((c) => c.key).sort().join("+");
+          threadId = `ipasen:shared:${account.id}:${childKeys}`;
+          threadLabel = `${uniqueChildren.map((c) => c.displayName).join(" & ")} (iPasen)`;
+        }
+      }
+
+      queueSeen(seenKey);
+      const header = [msg.date ? `[${msg.date}]` : "", msg.subject].filter(Boolean).join(" ");
+      items.push({
+        source: SOURCE_ID,
+        id: `ipasen:${seenKey}`,
+        threadId,
+        threadLabel,
+        timestamp: nextTs(),
+        sender: msg.from || "School",
+        kind: "message",
+        text: `${header ? `${header}\n` : ""}${fullText}${attachmentLine}`.trim(),
+        attachments: attachments.length > 0 ? attachments : undefined,
+        facts: {
+          messageId: msg.id,
+          ...(msg.date ? { date: msg.date } : {}),
+          ...(msg.subject ? { subject: msg.subject } : {}),
+          enrollments: msg.enrollments.filter((e) => activeEnrollments.has(e)).join(","),
+        },
+      });
+    }
+
+    // 4. Per active centre: grades, new exams/activities, term grades, absences, authorizations
+    for (const { child, centre } of activeCentres) {
+      const { threadId, threadLabel } = threadForCentre(child, centre);
+      const baselineKey = `${account.id}:baseline:${centre.enrollment}`;
+      const isFirstRun = !isSeen(baselineKey);
+
+      // 4a. Activity grades & ungraded exams/activities
+      const activityGrades = await client.getActivityGrades(centre.enrollment);
+      for (const row of activityGrades) {
+        const isGraded =
+          (row.grade !== undefined && row.grade !== null && String(row.grade) !== "") ||
+          row.criteriaGrades.length > 0;
+        const rowDate = parseSpanishDate(row.date);
+
+        if (isGraded) {
+          const entityKey = `${account.id}:grade_entity:${sha1Short([
+            centre.enrollment,
+            row.period,
+            row.subject,
+            row.activity,
+            row.date ?? "",
+          ])}`;
+          const stateKey = `${account.id}:grade:${sha1Short([
+            centre.enrollment,
+            row.period,
+            row.subject,
+            row.activity,
+            row.date ?? "",
+            row.grade ?? null,
+            row.criteriaGrades.map((c) => c.grade),
+          ])}`;
+          if (isSeen(stateKey)) continue;
+
+          const currentVal = formatGradeValue(row);
+          const prevVal = getSeenPayload(entityKey);
+          queueSeen(stateKey);
+          queueSeen(entityKey, currentVal);
+
+          if (isFirstRun && !prevVal && rowDate && rowDate.getTime() < cutoffDate.getTime()) {
+            continue;
+          }
+
+          const changed = Boolean(prevVal && prevVal !== currentVal);
+          const text = changed
+            ? `📊 ${row.subject} — ${row.activity}: changed ${prevVal} → ${currentVal}${row.date ? ` (${row.date})` : ""}`
+            : `📊 ${row.subject} — ${row.activity}: ${currentVal}${row.date ? ` (${row.date})` : ""}${row.comment ? ` — ${row.comment}` : ""}`;
+
+          items.push({
+            source: SOURCE_ID,
+            id: `ipasen:${stateKey}`,
+            threadId,
+            threadLabel,
+            timestamp: nextTs(),
+            sender: row.teacher,
+            kind: "grade",
+            text,
+            facts: {
+              enrollment: centre.enrollment,
+              period: row.period,
+              subject: row.subject,
+              activity: row.activity,
+              grade: currentVal,
+              ...(changed && prevVal ? { previousGrade: prevVal } : {}),
+              ...(row.date ? { date: row.date } : {}),
+            },
+          });
+        } else {
+          const actKey = `${account.id}:activity:${sha1Short([
+            centre.enrollment,
+            row.period,
+            row.subject,
+            row.activity,
+            row.date ?? "",
+          ])}`;
+          if (isSeen(actKey)) continue;
+          queueSeen(actKey);
+
+          if (isFirstRun && rowDate && rowDate.getTime() < cutoffDate.getTime()) {
+            continue;
+          }
+
+          const label = row.type || "Assessed activity";
+          items.push({
+            source: SOURCE_ID,
+            id: `ipasen:${actKey}`,
+            threadId,
+            threadLabel,
+            timestamp: nextTs(),
+            sender: row.teacher,
+            kind: "activity",
+            text: `📝 ${label} ${row.subject}: ${row.activity}${row.date ? ` on ${row.date}` : ""}${row.teacher ? ` (${row.teacher})` : ""}`,
+            facts: {
+              enrollment: centre.enrollment,
+              period: row.period,
+              subject: row.subject,
+              activity: row.activity,
+              ...(row.date ? { date: row.date } : {}),
+            },
+          });
+        }
+      }
+
+      // 4b. Term grades
+      const termPeriods = await client.getTermGrades(centre.enrollment);
+      for (const period of termPeriods) {
+        if (period.grades.length === 0) continue;
+        const termEntityKey = `${account.id}:term_entity:${sha1Short([
+          centre.enrollment,
+          period.term,
+        ])}`;
+        const termStateKey = `${account.id}:term_grade:${sha1Short([
+          centre.enrollment,
+          period.term,
+          period.grades,
+        ])}`;
+        if (isSeen(termStateKey)) continue;
+
+        let previousMap: Record<string, string> | undefined;
+        const rawPrev = getSeenPayload(termEntityKey);
+        if (rawPrev) {
+          try {
+            previousMap = JSON.parse(rawPrev) as Record<string, string>;
+          } catch {
+            previousMap = undefined;
+          }
+        }
+
+        const currentMap = Object.fromEntries(period.grades.map((g) => [g.subject, g.grade]));
+        queueSeen(termStateKey);
+        queueSeen(termEntityKey, JSON.stringify(currentMap));
+
+        const periodDate =
+          parseSpanishDate(period.dateFinish) ?? parseSpanishDate(period.dateStart);
+        if (
+          isFirstRun &&
+          !previousMap &&
+          (!periodDate || periodDate.getTime() < cutoffDate.getTime())
+        ) {
+          continue;
+        }
+
+        items.push({
+          source: SOURCE_ID,
+          id: `ipasen:${termStateKey}`,
+          threadId,
+          threadLabel,
+          timestamp: nextTs(),
+          kind: "term_grade",
+          text: formatTermGradesDiff(period, previousMap),
+          facts: {
+            enrollment: centre.enrollment,
+            term: period.term,
+            count: period.grades.length,
+          },
+        });
+      }
+
+      // 4c. Absences
+      const absences = await client.getAbsences(centre.enrollment);
+      for (const abs of absences) {
+        const absKey = `${account.id}:absence:${centre.enrollment}:${abs.code}:${abs.justified ? "J" : "U"}`;
+        if (isSeen(absKey)) continue;
+        queueSeen(absKey);
+
+        const absDate = parseSpanishDate(abs.date);
+        if (isFirstRun && absDate && absDate.getTime() < cutoffDate.getTime()) {
+          continue;
+        }
+
+        const statusText = abs.justified
+          ? `justified${abs.motive ? ` (${abs.motive})` : ""}`
+          : "not justified";
+        items.push({
+          source: SOURCE_ID,
+          id: `ipasen:${absKey}`,
+          threadId,
+          threadLabel,
+          timestamp: nextTs(),
+          kind: "absence",
+          text: `🚫 Absence ${abs.date}${abs.section ? ` ${abs.section}` : ""}${abs.subject ? ` · ${abs.subject}` : ""} — ${statusText}`,
+          facts: {
+            enrollment: centre.enrollment,
+            code: abs.code,
+            date: abs.date,
+            justified: abs.justified,
+            ...(abs.subject ? { subject: abs.subject } : {}),
+          },
+        });
+      }
+
+      // 4d. Pending authorizations (info only)
+      const authorizations = await client.getAuthorizations(centre.enrollment);
+      for (const auth of authorizations) {
+        if (auth.signed) continue;
+        const authKey = `${account.id}:auth:${centre.enrollment}:${auth.id}`;
+        if (isSeen(authKey)) continue;
+        queueSeen(authKey);
+
+        const authDate = parseAuthorizationPeriodDate(auth.period);
+        if (isFirstRun && (!authDate || authDate.getTime() < cutoffDate.getTime())) {
+          continue;
+        }
+
+        items.push({
+          source: SOURCE_ID,
+          id: `ipasen:${authKey}`,
+          threadId,
+          threadLabel,
+          timestamp: nextTs(),
+          kind: "authorization",
+          text: `📋 Authorization pending (iPasen): "${auth.activity}"${auth.period ? ` — ${auth.period}` : ""}${auth.hasCost ? " (has cost)" : ""}`,
+          facts: {
+            enrollment: centre.enrollment,
+            authorizationId: auth.id,
+            activity: auth.activity,
+            hasCost: auth.hasCost,
+          },
+        });
+      }
+
+      if (isFirstRun) {
+        queueSeen(baselineKey);
+      }
+    }
+
+    // 5. Agenda events (next 14 days)
+    try {
+      const agendaEvents = await client.getAgenda(
+        formatIsoDate(today),
+        formatIsoDate(addUtcDays(today, AGENDA_DAYS_AHEAD)),
+      );
+      for (const ev of agendaEvents) {
+        const evKey = `${account.id}:event:${sha1Short([
+          ev.initDate,
+          ev.endDate ?? "",
+          ev.initHour ?? "",
+          ev.title,
+        ])}`;
+        if (isSeen(evKey)) continue;
+        queueSeen(evKey);
+
+        const dateRange =
+          ev.endDate && ev.endDate !== ev.initDate ? `${ev.initDate}–${ev.endDate}` : ev.initDate;
+        const hours = ev.initHour
+          ? ` ${ev.initHour}${ev.endHour ? `–${ev.endHour}` : ""}`
+          : "";
+        items.push({
+          source: SOURCE_ID,
+          id: `ipasen:${evKey}`,
+          threadId: schoolThreadId,
+          threadLabel: schoolThreadLabel,
+          timestamp: nextTs(),
+          kind: "event",
+          text: `📅 ${dateRange}${hours}: ${ev.title}${ev.category ? ` (${ev.category})` : ""}`,
+          facts: {
+            date: ev.initDate,
+            title: ev.title,
+            ...(ev.category ? { category: ev.category } : {}),
+          },
+        });
+      }
+    } catch (agendaErr) {
+      appLogger.warn("iPasen agenda fetch failed", {
+        accountId: account.id,
+        error: formatErrorForEvent(account.id, agendaErr),
+      });
+    }
+
+    if (isAccountFirstRun) {
+      queueSeen(accountBaselineKey);
+    }
+
+    // Emit and persist items first; only mark seen keys once storage has succeeded.
+    if (options.emit && items.length > 0) {
+      options.emit(items);
+    }
+    markManySourceSeen(SOURCE_ID, pendingSeen);
+
+    updateIpasenAccountState(account.id, {
+      status: "ok",
+      statusDetail: "Connected",
+      pendingTwoFactorSentTo: undefined,
+      lastSyncAt: now.toISOString(),
+    });
+    return items;
+  } catch (err) {
+    const message = formatErrorForEvent(account.id, err);
+    const isNeedsLogin =
+      err instanceof IpasenTwoFactorRequiredError || err instanceof IpasenAuthError;
+    updateIpasenAccountState(account.id, {
+      status: isNeedsLogin ? "needs_login" : "error",
+      statusDetail: message,
+      ...(err instanceof IpasenTwoFactorRequiredError
+        ? { pendingTwoFactorSentTo: err.sentTo }
+        : {}),
+    });
+    recordEvent("error", "ipasen.collect_failed", "iPasen collection failed", {
+      accountId: account.id,
+      status: isNeedsLogin ? "needs_login" : "error",
+      error: message,
+    });
+    return [];
+  }
+}
+
+export function getIpasenSourceHealth(): SourceHealth {
+  const accounts = listIpasenAccounts().filter((a) => a.enabled);
+  if (accounts.length === 0) {
+    return { state: "needs_setup", detail: "No enabled iPasen accounts" };
+  }
+
+  const needsLogin = accounts.find((a) => a.status === "needs_login");
+  if (needsLogin) {
+    return {
+      state: "needs_login",
+      detail: `${needsLogin.label}: ${needsLogin.statusDetail || "Login or 2FA required"}`,
+    };
+  }
+
+  const errored = accounts.find((a) => a.status === "error");
+  if (errored) {
+    return {
+      state: "error",
+      detail: `${errored.label}: ${errored.statusDetail || "Error"}`,
+    };
+  }
+
+  const needsSetup = accounts.find((a) => a.status === "needs_setup");
+  if (needsSetup) {
+    return { state: "needs_setup", detail: `${needsSetup.label}: Not configured` };
+  }
+
+  const lastSuccessAt = accounts
+    .map((a) => a.lastSyncAt || a.lastConnectedAt)
+    .filter((v): v is string => Boolean(v))
+    .sort()
+    .pop();
+
+  return {
+    state: "ok",
+    detail: `${accounts.length} account(s) connected`,
+    lastSuccessAt,
+  };
+}
+
+export const ipasenSource: Source = {
+  id: SOURCE_ID,
+  async start() {
+    // Polled source: collection happens before each digest (or via manual sync).
+  },
+  async collect(emit) {
+    const accounts = listIpasenAccounts().filter((a) => a.enabled);
+    for (const account of accounts) {
+      await collectIpasenAccount(account, { emit });
+    }
+  },
+  health: getIpasenSourceHealth,
+};

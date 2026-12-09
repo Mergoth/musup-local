@@ -240,11 +240,26 @@ export async function initDatabase(): Promise<void> {
       updated_at text not null
     );
 
+    create table if not exists source_seen (
+      source text not null,
+      item_id text not null,
+      seen_at text not null,
+      payload text,
+      primary key (source, item_id)
+    );
+
+    create table if not exists source_config (
+      source text primary key,
+      value text not null,
+      updated_at text not null
+    );
+
     create index if not exists idx_chats_subscribed on chats(subscribed);
     create index if not exists idx_media_items_status on media_items(status);
     create index if not exists idx_events_ts on events(ts);
     create index if not exists idx_message_anchors_timestamp on message_anchors(timestamp);
     create index if not exists idx_auth_sessions_expires_at on auth_sessions(expires_at);
+    create index if not exists idx_source_seen_source_seen_at on source_seen(source, seen_at);
   `);
 
   const shouldResetScheduleForTimezone = !hasSetting("digestTimezone");
@@ -630,4 +645,88 @@ export function listEvents(limit = 50): StoredEvent[] {
       data,
     };
   });
+}
+
+export function hasSourceSeen(source: string, itemId: string): boolean {
+  return Boolean(
+    firstRow("select 1 as found from source_seen where source = ? and item_id = ?", [
+      source,
+      itemId,
+    ]),
+  );
+}
+
+export function getSourceSeenPayload(source: string, itemId: string): string | undefined {
+  const row = firstRow("select payload from source_seen where source = ? and item_id = ?", [
+    source,
+    itemId,
+  ]);
+  return typeof row?.payload === "string" ? row.payload : undefined;
+}
+
+export function markSourceSeen(source: string, itemId: string, payload?: string): void {
+  getDb().run(
+    `
+      insert into source_seen (source, item_id, seen_at, payload)
+      values (?, ?, ?, ?)
+      on conflict(source, item_id) do update set
+        seen_at = excluded.seen_at,
+        payload = coalesce(excluded.payload, source_seen.payload)
+    `,
+    [source, itemId, new Date().toISOString(), payload ?? null],
+  );
+  saveDb();
+}
+
+export function markManySourceSeen(
+  source: string,
+  entries: Array<{ itemId: string; payload?: string }>,
+): void {
+  if (entries.length === 0) return;
+  const now = new Date().toISOString();
+  for (const entry of entries) {
+    getDb().run(
+      `
+        insert into source_seen (source, item_id, seen_at, payload)
+        values (?, ?, ?, ?)
+        on conflict(source, item_id) do update set
+          seen_at = excluded.seen_at,
+          payload = coalesce(excluded.payload, source_seen.payload)
+      `,
+      [source, entry.itemId, now, entry.payload ?? null],
+    );
+  }
+  saveDb();
+}
+
+export function listSourceSeenIds(source: string): Set<string> {
+  return new Set(
+    allRows("select item_id from source_seen where source = ?", [source]).map((row) =>
+      String(row.item_id || ""),
+    ),
+  );
+}
+
+export function clearSourceSeen(source: string): void {
+  getDb().run("delete from source_seen where source = ?", [source]);
+  saveDb();
+}
+
+export function getSourceConfig(source: string): string | undefined {
+  const row = firstRow("select value from source_config where source = ?", [source]);
+  return typeof row?.value === "string" ? row.value : undefined;
+}
+
+export function setSourceConfig(source: string, value: string): void {
+  getDb().run(
+    `
+      insert into source_config (source, value, updated_at)
+      values (?, ?, ?)
+      on conflict(source) do update set
+        value = excluded.value,
+        updated_at = excluded.updated_at
+    `,
+    [source, value, new Date().toISOString()],
+  );
+  saveDb();
 }
