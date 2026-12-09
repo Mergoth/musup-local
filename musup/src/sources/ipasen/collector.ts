@@ -3,10 +3,10 @@ import { appLogger } from "../../appLogger.js";
 import {
   getSourceSeenPayload,
   hasSourceSeen,
-  markSourceSeen,
+  markManySourceSeen,
   recordEvent,
 } from "../../db/database.js";
-import type { Source, SourceHealth, SourceItem } from "../types.js";
+import type { Source, SourceEmit, SourceHealth, SourceItem } from "../types.js";
 import {
   IpasenAuthError,
   IpasenClient,
@@ -57,6 +57,13 @@ function addUtcDays(date: Date, days: number): Date {
 
 function utcDayStart(date: Date): Date {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+}
+
+function parseAuthorizationPeriodDate(period: string | undefined): Date | undefined {
+  if (!period) return undefined;
+  const matches = period.match(/\d{2}\/\d{2}\/\d{4}/g);
+  if (!matches || matches.length === 0) return undefined;
+  return parseSpanishDate(matches[matches.length - 1]);
 }
 
 function threadForCentre(
@@ -192,7 +199,7 @@ export async function connectIpasenAccount(
 
 export async function collectIpasenAccount(
   account: IpasenAccountConfig,
-  options: { now?: Date } = {},
+  options: { now?: Date; emit?: SourceEmit } = {},
 ): Promise<SourceItem[]> {
   if (!account.enabled) return [];
 
@@ -218,16 +225,38 @@ export async function collectIpasenAccount(
 
   const client = clientFactory(account.id);
   const items: SourceItem[] = [];
+  const pendingSeen: Array<{ itemId: string; payload?: string }> = [];
+  const pendingSeenKeys = new Set<string>();
+  const pendingPayloads = new Map<string, string>();
+
+  const isSeen = (key: string): boolean =>
+    pendingSeenKeys.has(key) || hasSourceSeen(SOURCE_ID, key);
+  const getSeenPayload = (key: string): string | undefined =>
+    pendingPayloads.has(key) ? pendingPayloads.get(key) : getSourceSeenPayload(SOURCE_ID, key);
+  const queueSeen = (itemId: string, payload?: string): void => {
+    pendingSeenKeys.add(itemId);
+    if (payload !== undefined) pendingPayloads.set(itemId, payload);
+    pendingSeen.push({ itemId, payload });
+  };
+
   const schoolThreadId = `ipasen:account:${account.id}:school`;
   const schoolThreadLabel = `School · ${account.label} (iPasen)`;
+  const accountBaselineKey = `${account.id}:baseline:account`;
+  const isAccountFirstRun = !isSeen(accountBaselineKey);
 
   try {
     // 1. Home screen: notices + signature inbox counter
     const home = await client.getHome();
     for (const notice of home.processes) {
       const seenKey = `${account.id}:notice:${notice.id}`;
-      if (hasSourceSeen(SOURCE_ID, seenKey)) continue;
-      markSourceSeen(SOURCE_ID, seenKey);
+      if (isSeen(seenKey)) continue;
+      queueSeen(seenKey);
+
+      const noticeDate =
+        parseSpanishDate(notice.endDate) ?? parseSpanishDate(notice.date);
+      if (isAccountFirstRun && (!noticeDate || noticeDate.getTime() < cutoffDate.getTime())) {
+        continue;
+      }
 
       const textParts = [notice.title, notice.message, notice.text].filter(Boolean);
       items.push({
@@ -249,8 +278,13 @@ export async function collectIpasenAccount(
         const docs = await client.getPendingSignatures();
         for (const doc of docs) {
           const seenKey = `${account.id}:sign:${doc.id}`;
-          if (hasSourceSeen(SOURCE_ID, seenKey)) continue;
-          markSourceSeen(SOURCE_ID, seenKey);
+          if (isSeen(seenKey)) continue;
+          queueSeen(seenKey);
+
+          const docDate = parseSpanishDate(doc.date);
+          if (isAccountFirstRun && (!docDate || docDate.getTime() < cutoffDate.getTime())) {
+            continue;
+          }
 
           items.push({
             source: SOURCE_ID,
@@ -274,8 +308,8 @@ export async function collectIpasenAccount(
           error: formatErrorForEvent(account.id, sigErr),
         });
         const fallbackKey = `${account.id}:signatures:${formatIsoDate(today)}:${home.pendingSignaturesCount}`;
-        if (!hasSourceSeen(SOURCE_ID, fallbackKey)) {
-          markSourceSeen(SOURCE_ID, fallbackKey);
+        if (!isSeen(fallbackKey)) {
+          queueSeen(fallbackKey);
           items.push({
             source: SOURCE_ID,
             id: `ipasen:${fallbackKey}`,
@@ -318,7 +352,7 @@ export async function collectIpasenAccount(
       if (matching.length === 0) continue;
 
       const seenKey = `${account.id}:msg:${msg.id}`;
-      if (hasSourceSeen(SOURCE_ID, seenKey)) continue;
+      if (isSeen(seenKey)) continue;
 
       let fullText = msg.text;
       let attachments: { name: string; url?: string }[] = [];
@@ -358,7 +392,7 @@ export async function collectIpasenAccount(
         }
       }
 
-      markSourceSeen(SOURCE_ID, seenKey);
+      queueSeen(seenKey);
       const header = [msg.date ? `[${msg.date}]` : "", msg.subject].filter(Boolean).join(" ");
       items.push({
         source: SOURCE_ID,
@@ -383,7 +417,7 @@ export async function collectIpasenAccount(
     for (const { child, centre } of activeCentres) {
       const { threadId, threadLabel } = threadForCentre(child, centre);
       const baselineKey = `${account.id}:baseline:${centre.enrollment}`;
-      const isFirstRun = !hasSourceSeen(SOURCE_ID, baselineKey);
+      const isFirstRun = !isSeen(baselineKey);
 
       // 4a. Activity grades & ungraded exams/activities
       const activityGrades = await client.getActivityGrades(centre.enrollment);
@@ -410,12 +444,12 @@ export async function collectIpasenAccount(
             row.grade ?? null,
             row.criteriaGrades.map((c) => c.grade),
           ])}`;
-          if (hasSourceSeen(SOURCE_ID, stateKey)) continue;
+          if (isSeen(stateKey)) continue;
 
           const currentVal = formatGradeValue(row);
-          const prevVal = getSourceSeenPayload(SOURCE_ID, entityKey);
-          markSourceSeen(SOURCE_ID, stateKey);
-          markSourceSeen(SOURCE_ID, entityKey, currentVal);
+          const prevVal = getSeenPayload(entityKey);
+          queueSeen(stateKey);
+          queueSeen(entityKey, currentVal);
 
           if (isFirstRun && !prevVal && rowDate && rowDate.getTime() < cutoffDate.getTime()) {
             continue;
@@ -453,8 +487,8 @@ export async function collectIpasenAccount(
             row.activity,
             row.date ?? "",
           ])}`;
-          if (hasSourceSeen(SOURCE_ID, actKey)) continue;
-          markSourceSeen(SOURCE_ID, actKey);
+          if (isSeen(actKey)) continue;
+          queueSeen(actKey);
 
           if (isFirstRun && rowDate && rowDate.getTime() < cutoffDate.getTime()) {
             continue;
@@ -494,10 +528,10 @@ export async function collectIpasenAccount(
           period.term,
           period.grades,
         ])}`;
-        if (hasSourceSeen(SOURCE_ID, termStateKey)) continue;
+        if (isSeen(termStateKey)) continue;
 
         let previousMap: Record<string, string> | undefined;
-        const rawPrev = getSourceSeenPayload(SOURCE_ID, termEntityKey);
+        const rawPrev = getSeenPayload(termEntityKey);
         if (rawPrev) {
           try {
             previousMap = JSON.parse(rawPrev) as Record<string, string>;
@@ -507,8 +541,18 @@ export async function collectIpasenAccount(
         }
 
         const currentMap = Object.fromEntries(period.grades.map((g) => [g.subject, g.grade]));
-        markSourceSeen(SOURCE_ID, termStateKey);
-        markSourceSeen(SOURCE_ID, termEntityKey, JSON.stringify(currentMap));
+        queueSeen(termStateKey);
+        queueSeen(termEntityKey, JSON.stringify(currentMap));
+
+        const periodDate =
+          parseSpanishDate(period.dateFinish) ?? parseSpanishDate(period.dateStart);
+        if (
+          isFirstRun &&
+          !previousMap &&
+          (!periodDate || periodDate.getTime() < cutoffDate.getTime())
+        ) {
+          continue;
+        }
 
         items.push({
           source: SOURCE_ID,
@@ -530,8 +574,8 @@ export async function collectIpasenAccount(
       const absences = await client.getAbsences(centre.enrollment);
       for (const abs of absences) {
         const absKey = `${account.id}:absence:${centre.enrollment}:${abs.code}:${abs.justified ? "J" : "U"}`;
-        if (hasSourceSeen(SOURCE_ID, absKey)) continue;
-        markSourceSeen(SOURCE_ID, absKey);
+        if (isSeen(absKey)) continue;
+        queueSeen(absKey);
 
         const absDate = parseSpanishDate(abs.date);
         if (isFirstRun && absDate && absDate.getTime() < cutoffDate.getTime()) {
@@ -564,8 +608,13 @@ export async function collectIpasenAccount(
       for (const auth of authorizations) {
         if (auth.signed) continue;
         const authKey = `${account.id}:auth:${centre.enrollment}:${auth.id}`;
-        if (hasSourceSeen(SOURCE_ID, authKey)) continue;
-        markSourceSeen(SOURCE_ID, authKey);
+        if (isSeen(authKey)) continue;
+        queueSeen(authKey);
+
+        const authDate = parseAuthorizationPeriodDate(auth.period);
+        if (isFirstRun && (!authDate || authDate.getTime() < cutoffDate.getTime())) {
+          continue;
+        }
 
         items.push({
           source: SOURCE_ID,
@@ -585,7 +634,7 @@ export async function collectIpasenAccount(
       }
 
       if (isFirstRun) {
-        markSourceSeen(SOURCE_ID, baselineKey);
+        queueSeen(baselineKey);
       }
     }
 
@@ -602,8 +651,8 @@ export async function collectIpasenAccount(
           ev.initHour ?? "",
           ev.title,
         ])}`;
-        if (hasSourceSeen(SOURCE_ID, evKey)) continue;
-        markSourceSeen(SOURCE_ID, evKey);
+        if (isSeen(evKey)) continue;
+        queueSeen(evKey);
 
         const dateRange =
           ev.endDate && ev.endDate !== ev.initDate ? `${ev.initDate}–${ev.endDate}` : ev.initDate;
@@ -632,6 +681,16 @@ export async function collectIpasenAccount(
       });
     }
 
+    if (isAccountFirstRun) {
+      queueSeen(accountBaselineKey);
+    }
+
+    // Emit and persist items first; only mark seen keys once storage has succeeded.
+    if (options.emit && items.length > 0) {
+      options.emit(items);
+    }
+    markManySourceSeen(SOURCE_ID, pendingSeen);
+
     updateIpasenAccountState(account.id, {
       status: "ok",
       statusDetail: "Connected",
@@ -642,8 +701,7 @@ export async function collectIpasenAccount(
   } catch (err) {
     const message = formatErrorForEvent(account.id, err);
     const isNeedsLogin =
-      err instanceof IpasenTwoFactorRequiredError ||
-      (err instanceof IpasenAuthError && err.status === 401);
+      err instanceof IpasenTwoFactorRequiredError || err instanceof IpasenAuthError;
     updateIpasenAccountState(account.id, {
       status: isNeedsLogin ? "needs_login" : "error",
       statusDetail: message,
@@ -708,10 +766,7 @@ export const ipasenSource: Source = {
   async collect(emit) {
     const accounts = listIpasenAccounts().filter((a) => a.enabled);
     for (const account of accounts) {
-      const collected = await collectIpasenAccount(account);
-      if (collected.length > 0) {
-        emit(collected);
-      }
+      await collectIpasenAccount(account, { emit });
     }
   },
   health: getIpasenSourceHealth,

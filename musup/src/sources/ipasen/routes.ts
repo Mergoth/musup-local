@@ -156,8 +156,12 @@ export async function handleIpasenRoute(
         sendJson(res, 404, { status: "not_found" });
         return true;
       }
-      const collected = await collectIpasenAccount(account);
-      const saved = emitSourceItems(collected);
+      let saved = 0;
+      const collected = await collectIpasenAccount(account, {
+        emit: (items) => {
+          saved += emitSourceItems(items);
+        },
+      });
       sendJson(res, 200, {
         ok: true,
         collected: collected.length,

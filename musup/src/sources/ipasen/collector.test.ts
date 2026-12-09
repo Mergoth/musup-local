@@ -20,6 +20,7 @@ const {
   FAKE_ANA_SCHOOL,
   FAKE_PABLO_SCHOOL,
   FakeIpasenApi,
+  addUtcDays,
   formatSpanishDate,
 } = await import("./fakeApi.js");
 const {
@@ -362,4 +363,148 @@ test("loss of 2FA trust during collect sets needs_login and emits alert once", a
     (e) => e.type === "source.ipasen.needs_login",
   ).length;
   assert.equal(secondAlertCount, 1);
+});
+
+test("mid-collection 500 on faltas/get-faltas or emit failure does not mark earlier items seen", async () => {
+  await setupFreshAccount();
+  const account = getIpasenAccount(accountId)!;
+
+  // Simulate 500 on faltas/get-faltas after notices, signatures, messages, activities and term grades were fetched
+  fakeApi.failEndpoints["faltas/get-faltas"] = 500;
+  const failedRun = await collectIpasenAccount(account, { now: fakeApi.today });
+  assert.equal(failedRun.length, 0);
+
+  // Also simulate emit / appendSourceItem throwing on a clean fetch
+  delete fakeApi.failEndpoints["faltas/get-faltas"];
+  const emitFailedRun = await collectIpasenAccount(account, {
+    now: fakeApi.today,
+    emit: () => {
+      throw new Error("disk full");
+    },
+  });
+  assert.equal(emitFailedRun.length, 0);
+
+  // Retry succeeds and emits ALL previously fetched notices, signatures, messages, activities, term grades, and absences!
+  const persisted: string[] = [];
+  const retryItems = await collectIpasenAccount(account, {
+    now: fakeApi.today,
+    emit: (items) => {
+      for (const item of items) persisted.push(item.id);
+    },
+  });
+  const kinds = new Set(retryItems.map((i) => i.kind));
+  assert.ok(kinds.has("notice"));
+  assert.ok(kinds.has("signature"));
+  assert.ok(kinds.has("message"));
+  assert.ok(kinds.has("grade"));
+  assert.ok(kinds.has("activity"));
+  assert.ok(kinds.has("term_grade"));
+  assert.ok(kinds.has("absence"));
+  assert.equal(persisted.length, retryItems.length);
+
+  // Following run emits nothing because items are now marked seen after persistence
+  const afterRetry = await collectIpasenAccount(account, { now: fakeApi.today });
+  assert.equal(afterRetry.length, 0);
+});
+
+test("first run baselines past term grades, old/undated notices, expired authorizations, and old signatures", async () => {
+  await setupFreshAccount();
+  const oldDate = formatSpanishDate(addUtcDays(fakeApi.today, -30));
+  const olderStart = formatSpanishDate(addUtcDays(fakeApi.today, -60));
+
+  // Add past (>14 days) term grade, old & undated notices, expired authorization, and old signature
+  fakeApi.termGradesByEnrollment[FAKE_ANA_SCHOOL]!.push({
+    course: "Evaluación Inicial",
+    dateStart: olderStart,
+    dateFinish: oldDate,
+    grades: [{ subject: "Lengua", grade: "7" }],
+  });
+  fakeApi.homeProcesses.push(
+    { id: "N_OLD", title: "Old notice", date: oldDate, detail: "Old detail" },
+    { id: "N_UNDATED", title: "Undated legacy notice", detail: "Legacy detail" },
+  );
+  fakeApi.authorizationsByEnrollment[FAKE_ANA_SCHOOL]!.push({
+    aluatprotut: "AUT_OLD",
+    motive: "Past October trip",
+    signature: false,
+    signaturePeriod: `${olderStart} - ${oldDate}`,
+    hasAmount: false,
+  });
+  fakeApi.pendingSignatures.push({
+    id: 99,
+    description: "Old September form",
+    sendBy: "Secretaría",
+    date: oldDate,
+  });
+
+  const account = getIpasenAccount(accountId)!;
+  const firstRun = await collectIpasenAccount(account, { now: fakeApi.today });
+
+  // Past/undated historical items are baselined silently on the first run
+  assert.equal(
+    firstRun.some((i) => i.text.includes("Evaluación Inicial")),
+    false,
+  );
+  assert.equal(
+    firstRun.some((i) => i.text.includes("Old notice")),
+    false,
+  );
+  assert.equal(
+    firstRun.some((i) => i.text.includes("Undated legacy notice")),
+    false,
+  );
+  assert.equal(
+    firstRun.some((i) => i.text.includes("Past October trip")),
+    false,
+  );
+  assert.equal(
+    firstRun.some((i) => i.text.includes("Old September form")),
+    false,
+  );
+
+  // Recent/active items within 14 days ARE emitted
+  assert.ok(firstRun.some((i) => i.kind === "term_grade" && i.text.includes("1ª Evaluación")));
+  assert.ok(firstRun.some((i) => i.kind === "notice" && i.text.includes("Elecciones Consejo Escolar")));
+  assert.ok(firstRun.some((i) => i.kind === "authorization" && i.text.includes("Excursión al museo")));
+  assert.ok(firstRun.some((i) => i.kind === "signature" && i.text.includes("Autorización fotos")));
+
+  // Second run emits nothing new (baselined items stay seen)
+  const secondRun = await collectIpasenAccount(account, { now: fakeApi.today });
+  assert.equal(secondRun.length, 0);
+
+  // A new undated notice appearing AFTER the first run IS emitted
+  fakeApi.homeProcesses.push({
+    id: "N_NEW",
+    title: "Fresh notice after baseline",
+    detail: "New detail",
+  });
+  const thirdRun = await collectIpasenAccount(account, { now: fakeApi.today });
+  assert.ok(thirdRun.some((i) => i.kind === "notice" && i.text.includes("Fresh notice after baseline")));
+});
+
+test("post-retry 401 and non-401 bad-password login both transition to needs_login and fire alert", async () => {
+  // Case A: expired token that still returns 401 after the single retry
+  await setupFreshAccount();
+  fakeApi.alwaysRejectGet401 = true;
+
+  const alertsBeforeA = listEvents(50).filter((e) => e.type === "source.ipasen.needs_login").length;
+  await collectPolledSources();
+  assert.equal(ipasenSource.health().state, "needs_login");
+  assert.equal(
+    listEvents(50).filter((e) => e.type === "source.ipasen.needs_login").length,
+    alertsBeforeA + 1,
+  );
+
+  // Case B: bad-password login returning HTTP 400 (non-401 status)
+  await setupFreshAccount();
+  fakeApi.loginStatus = 400;
+  writeIpasenCredentials(accountId, { accessToken: undefined });
+
+  const alertsBefore = listEvents(50).filter((e) => e.type === "source.ipasen.needs_login").length;
+  await collectPolledSources();
+  assert.equal(ipasenSource.health().state, "needs_login");
+  assert.equal(
+    listEvents(50).filter((e) => e.type === "source.ipasen.needs_login").length,
+    alertsBefore + 1,
+  );
 });

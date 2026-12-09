@@ -185,6 +185,8 @@ export type IpasenHomeNotice = {
   title: string;
   message?: string;
   text: string;
+  date?: string;
+  endDate?: string;
 };
 
 export type IpasenHomeData = {
@@ -485,9 +487,15 @@ export class IpasenClient {
       body = JSON.parse(text) as Record<string, unknown>;
     } catch {
       if (!res.ok) {
-        throw new Error(
-          redactIpasenSecrets(`${endpoint}: HTTP ${res.status}`, this.getSecretsForRedaction()),
+        const message = redactIpasenSecrets(
+          `${endpoint}: HTTP ${res.status}`,
+          this.getSecretsForRedaction(),
         );
+        if (res.status === 401) {
+          this.store.save({ accessToken: undefined });
+          throw new IpasenAuthError(401, message);
+        }
+        throw new Error(message);
       }
       return text as unknown as T;
     }
@@ -499,6 +507,10 @@ export class IpasenClient {
         String(firstError.detail || body.message || res.status),
         this.getSecretsForRedaction(),
       );
+      if (res.status === 401) {
+        this.store.save({ accessToken: undefined });
+        throw new IpasenAuthError(401, `${endpoint}: ${detail}`);
+      }
       throw new Error(`${endpoint}: ${detail}`);
     }
 
@@ -531,6 +543,13 @@ export class IpasenClient {
         title: String(p.title || ""),
         message: typeof p.message === "string" ? p.message : undefined,
         text: stripHtmlToText(typeof p.detail === "string" ? p.detail : "").slice(0, 1500),
+        date:
+          typeof p.date === "string"
+            ? p.date
+            : typeof p.initDate === "string"
+              ? p.initDate
+              : undefined,
+        endDate: typeof p.endDate === "string" ? p.endDate : undefined,
       }));
 
     const notifications = Array.isArray(first.notifications)

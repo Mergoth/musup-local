@@ -41,6 +41,8 @@ export class FakeIpasenApi {
   currentToken = "token-1";
   renewTokenOnGet?: string;
   expireTokenOnce = false;
+  alwaysRejectGet401 = false;
+  failEndpoints: Record<string, number> = {};
   timeoutSignatures = false;
   signatureHomeCount = 1;
 
@@ -126,12 +128,16 @@ export class FakeIpasenApi {
       [FAKE_PABLO_SCHOOL]: [],
     };
 
+    const termStartStr = formatSpanishDate(addUtcDays(this.today, -30));
+    const termFinishStr = formatSpanishDate(addUtcDays(this.today, 13));
+    const authPeriodStr = `${formatSpanishDate(addUtcDays(this.today, -5))} - ${formatSpanishDate(addUtcDays(this.today, 10))}`;
+
     this.termGradesByEnrollment = {
       [FAKE_ANA_SCHOOL]: [
         {
           course: "1ª Evaluación",
-          dateStart: "01/10/2026",
-          dateFinish: "22/12/2026",
+          dateStart: termStartStr,
+          dateFinish: termFinishStr,
           grades: [
             { subject: "Inglés", grade: "9" },
             { subject: "Matemáticas", grade: "8" },
@@ -142,8 +148,8 @@ export class FakeIpasenApi {
       [FAKE_PABLO_SCHOOL]: [
         {
           course: "1ª Evaluación",
-          dateStart: "01/10/2026",
-          dateFinish: "22/12/2026",
+          dateStart: termStartStr,
+          dateFinish: termFinishStr,
         },
       ],
     };
@@ -182,7 +188,7 @@ export class FakeIpasenApi {
           aluatpro: "PRO1",
           motive: "Excursión al museo",
           signature: false,
-          signaturePeriod: "01/12/2026 - 20/12/2026",
+          signaturePeriod: authPeriodStr,
           hasAmount: true,
         },
         {
@@ -306,6 +312,7 @@ export class FakeIpasenApi {
         id: "N1",
         title: "Elecciones Consejo Escolar",
         message: "Votación abierta esta semana",
+        date: todayStr,
         detail: "<p>Las familias pueden votar hasta el viernes a las 14:00 en secretaría.</p>",
       },
     ];
@@ -425,11 +432,29 @@ export class FakeIpasenApi {
       };
     }
 
+    if (this.alwaysRejectGet401) {
+      return {
+        status: 401,
+        body: { success: false, errors: [{ status: 401, detail: "Token still invalid" }] },
+      };
+    }
+
     if (this.expireTokenOnce) {
       this.expireTokenOnce = false;
       return {
         status: 401,
         body: { success: false, errors: [{ status: 401, detail: "Token expired" }] },
+      };
+    }
+
+    const forcedStatus = this.failEndpoints[apiPath];
+    if (forcedStatus) {
+      return {
+        status: forcedStatus,
+        body: {
+          success: false,
+          errors: [{ status: forcedStatus, detail: `Simulated ${forcedStatus} on ${apiPath}` }],
+        },
       };
     }
 
