@@ -474,3 +474,33 @@ test("downloadAttachment refuses to send the token to another host", async () =>
   await assert.rejects(() => client.downloadAttachment("https://evil.example/file.pdf"), /not on the iPasen host/);
   assert.equal(calls, 0);
 });
+
+test("readMessage pages until the message is found; `pages` echoes the page number", async () => {
+  const pageOf = (page: number) => {
+    if (page < 3) {
+      return Array.from({ length: 10 }, (_, i) => ({ id: page * 100 + i, enrollment: 1, attachments: [] }));
+    }
+    if (page === 3) {
+      return [
+        {
+          id: 42,
+          enrollment: 1,
+          subject: "s",
+          body_message: "<p>b</p>",
+          attachments: [{ attachmentName: "a.pdf", url: "https://seneca.example/api/public/mensajeria/descarga-adj-men?code=1" }],
+        },
+      ];
+    }
+    return [];
+  };
+  const client = new IpasenClient({
+    store: { load: () => ({ username: "u", password: "p", accessToken: "tok" }), save: () => {} },
+    baseUrl: "https://seneca.example/api/public/",
+    fetchImpl: (async (input: string | URL | Request) => {
+      const page = Number(new URL(String(input)).searchParams.get("page"));
+      return new Response(JSON.stringify({ success: true, data: { pages: page, messages: pageOf(page) } }));
+    }) as typeof fetch,
+  });
+  const full = await client.readMessage(42);
+  assert.deepEqual(full.attachments.map((a) => a.name), ["a.pdf"]);
+});

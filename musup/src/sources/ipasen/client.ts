@@ -890,13 +890,8 @@ export class IpasenClient {
       for (const msg of batch) {
         if (Number(msg.id) === messageId) found.push(msg);
       }
-      const totalPages =
-        typeof res?.pages === "number" && res.pages > 0 ? res.pages : undefined;
-      if (
-        batch.length === 0 ||
-        (totalPages !== undefined && page >= totalPages) ||
-        (found.length > 0 && batch.every((m) => Number(m.id) !== messageId))
-      ) {
+      // `pages` in the real response echoes the requested page, not a total: page until empty.
+      if (batch.length === 0 || (found.length > 0 && batch.every((m) => Number(m.id) !== messageId))) {
         break;
       }
     }

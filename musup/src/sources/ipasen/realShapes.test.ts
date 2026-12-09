@@ -78,7 +78,27 @@ function createFixtureClient(overrides: Partial<Record<Endpoint, unknown>> = {})
       params: Object.fromEntries(parsed.searchParams.entries()),
     });
 
-    const body = fixtures.get(endpoint);
+    let body = fixtures.get(endpoint);
+    if (endpoint === "mensajeria/get-conversaciones" && !overrides[endpoint]) {
+      // Real paging: `pages` echoes the requested page; the fixture is the page it was captured on,
+      // earlier pages hold other messages and later pages are empty.
+      const fixture = loadFixture("mensajeria/get-conversaciones");
+      const fixturePage = Number(fixture.params.page);
+      const page = Number(parsed.searchParams.get("page") || 1);
+      const messages = fixture.body.data.messages as Array<Record<string, any>>;
+      body = {
+        ...fixture.body,
+        data: {
+          pages: page,
+          messages:
+            page === fixturePage
+              ? messages
+              : page < fixturePage
+                ? messages.map((m) => ({ ...m, id: Number(m.id) + 1_000_000 }))
+                : [],
+        },
+      };
+    }
     if (!body) {
       return new Response(
         JSON.stringify({ success: false, errors: [{ status: 404, detail: `No fixture for ${endpoint}` }] }),
@@ -158,7 +178,7 @@ test("real fixtures: messages parse with attachments (name and url) and handle n
     const beforeCalls = calls.length;
     const full = await client.readMessage(Number(rawMsg.id));
     const convCalls = calls.slice(beforeCalls);
-    assert.ok(convCalls.length <= Number(convFixture.body.data.pages));
+    assert.ok(convCalls.length <= Number(convFixture.params.page) + 1);
     assert.deepEqual(
       full.attachments,
       (rawMsg.attachments as Array<Record<string, any>>).map((a) => ({

@@ -15,6 +15,7 @@ What these responses showed:
   `motive` / `codejustification` do not tell justified from unjustified.
 - Message attachments: `attachments[].url` points to `mensajeria/descarga-adj-men?code=…` and needs the
   bearer token (401 without it). `type` is the file extension (jpg, png, pdf, docx).
-- `get-conversaciones` copies can have `enrollment: null`.
+- `get-conversaciones` copies can have `enrollment: null`. Its `pages` field echoes the requested page
+  number (page 3 answers `pages: 3`), so it is not a total: page until a page comes back empty.
 - `get-agenda` takes ISO dates (`yyyy-mm-dd`); events carry `enrollment` and `category` (e.g. `Festivo`).
 - This account logged in without a 2FA challenge.

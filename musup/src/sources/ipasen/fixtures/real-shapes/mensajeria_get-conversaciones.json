@@ -1,7 +1,7 @@
 {
   "params": {
     "id": "1052",
-    "page": "1029"
+    "page": "2"
   },
   "body": {
     "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONResponseImpl",
