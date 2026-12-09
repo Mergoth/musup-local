@@ -28,6 +28,18 @@ export type AppSettings = {
   telegramChatIds: string[];
 };
 
+// Write-only settings: the API exposes only `<key>Set` booleans, never the values.
+export const SECRET_SETTING_KEYS = [
+  "llmApiKey",
+  "visionApiKey",
+  "transcriptionApiKey",
+  "telegramBotToken",
+] as const;
+type SecretSettingKey = (typeof SECRET_SETTING_KEYS)[number];
+
+export type PublicSettings = Omit<AppSettings, SecretSettingKey> &
+  Record<`${SecretSettingKey}Set`, boolean>;
+
 export type StoredChat = {
   jid: string;
   name: string;
@@ -228,10 +240,12 @@ export async function initDatabase(): Promise<void> {
 
     create table if not exists media_items (
       message_id text primary key,
+      parent_message_id text,
       chat_jid text not null,
       kind text not null,
       status text not null,
       mime_type text not null default '',
+      file_name text,
       file_path text,
       result_text text,
       error text,
@@ -261,6 +275,19 @@ export async function initDatabase(): Promise<void> {
     create index if not exists idx_auth_sessions_expires_at on auth_sessions(expires_at);
     create index if not exists idx_source_seen_source_seen_at on source_seen(source, seen_at);
   `);
+
+  const mediaColumns = new Set(
+    allRows("pragma table_info(media_items)").map((row) => String(row.name || "")),
+  );
+  if (!mediaColumns.has("parent_message_id")) {
+    getDb().exec("alter table media_items add column parent_message_id text");
+  }
+  if (!mediaColumns.has("file_name")) {
+    getDb().exec("alter table media_items add column file_name text");
+  }
+  getDb().exec(
+    "create index if not exists idx_media_items_parent_message_id on media_items(parent_message_id)",
+  );
 
   const shouldResetScheduleForTimezone = !hasSetting("digestTimezone");
 
@@ -315,6 +342,18 @@ export function getSettings(): AppSettings {
     transcriptionApiKey: getSetting("transcriptionApiKey") || "",
     telegramBotToken: getSetting("telegramBotToken") || "",
     telegramChatIds: parseJsonArray(getSetting("telegramChatIds")),
+  };
+}
+
+// API view of getSettings(): secrets replaced by `<key>Set` flags. getSettings() stays server-internal.
+export function getPublicSettings(): PublicSettings {
+  const { llmApiKey, visionApiKey, transcriptionApiKey, telegramBotToken, ...rest } = getSettings();
+  return {
+    ...rest,
+    llmApiKeySet: Boolean(llmApiKey),
+    visionApiKeySet: Boolean(visionApiKey),
+    transcriptionApiKeySet: Boolean(transcriptionApiKey),
+    telegramBotTokenSet: Boolean(telegramBotToken),
   };
 }
 
@@ -664,6 +703,21 @@ export function getSourceSeenPayload(source: string, itemId: string): string | u
   return typeof row?.payload === "string" ? row.payload : undefined;
 }
 
+export function getSourceSeenEntry(
+  source: string,
+  itemId: string,
+): { seenAt: string; payload?: string } | undefined {
+  const row = firstRow("select seen_at, payload from source_seen where source = ? and item_id = ?", [
+    source,
+    itemId,
+  ]);
+  if (!row) return undefined;
+  return {
+    seenAt: String(row.seen_at || ""),
+    payload: typeof row.payload === "string" ? row.payload : undefined,
+  };
+}
+
 export function markSourceSeen(source: string, itemId: string, payload?: string): void {
   getDb().run(
     `
@@ -680,7 +734,7 @@ export function markSourceSeen(source: string, itemId: string, payload?: string)
 
 export function markManySourceSeen(
   source: string,
-  entries: Array<{ itemId: string; payload?: string }>,
+  entries: Array<{ itemId: string; payload?: string; seenAt?: string }>,
 ): void {
   if (entries.length === 0) return;
   const now = new Date().toISOString();
@@ -693,7 +747,7 @@ export function markManySourceSeen(
           seen_at = excluded.seen_at,
           payload = coalesce(excluded.payload, source_seen.payload)
       `,
-      [source, entry.itemId, now, entry.payload ?? null],
+      [source, entry.itemId, entry.seenAt ?? now, entry.payload ?? null],
     );
   }
   saveDb();

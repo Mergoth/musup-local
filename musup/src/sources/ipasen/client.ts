@@ -28,6 +28,8 @@
 export const IPASEN_DEFAULT_BASE_URL = "https://seneca.juntadeandalucia.es/api/public/";
 export const IPASEN_APP_VERSION = "12.10.1";
 export const IPASEN_USER_AGENT = `iPasen/${IPASEN_APP_VERSION}(Google Pixel 7;ANDROID 14;Scale/2.625)`;
+const IPASEN_MAX_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 export function getDefaultIpasenBaseUrl(): string {
   const configured = process.env.IPASEN_BASE_URL?.trim();
@@ -144,13 +146,18 @@ export type IpasenTutorInfo = {
   teachers: Record<string, string>;
 };
 
+export type IpasenAbsenceType = "J" | "I" | "R";
+
 export type IpasenAbsence = {
   code: string;
   date: string;
+  type: IpasenAbsenceType;
+  typeText?: string;
   section?: string;
   subject?: string;
   canJustify: boolean;
   justified: boolean;
+  late: boolean;
   motive?: string;
 };
 
@@ -162,6 +169,7 @@ export type IpasenAgendaEvent = {
   title: string;
   description?: string;
   category?: string;
+  enrollment?: string;
 };
 
 export type IpasenAuthorization = {
@@ -221,6 +229,68 @@ export class IpasenAuthError extends Error {
     this.name = "IpasenAuthError";
     this.status = status;
   }
+}
+
+export type IpasenDownloadedAttachment = {
+  data: Buffer;
+  mimeType: string;
+  fileName?: string;
+};
+
+export class IpasenAttachmentTooLargeError extends Error {
+  readonly bytes: number;
+  readonly limit: number;
+
+  constructor(bytes: number, limit: number) {
+    super(`Attachment exceeds size limit (${bytes} > ${limit} bytes)`);
+    this.name = "IpasenAttachmentTooLargeError";
+    this.bytes = bytes;
+    this.limit = limit;
+  }
+}
+
+function parseContentDispositionFileName(header: string | null): string | undefined {
+  if (!header) return undefined;
+  const utf8Match = header.match(/filename\*\s*=\s*UTF-8''([^;\r\n]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim());
+    } catch {
+      return utf8Match[1].trim();
+    }
+  }
+  const plainMatch = header.match(/filename\s*=\s*(?:"([^"]+)"|([^;\r\n]+))/i);
+  const name = (plainMatch?.[1] || plainMatch?.[2] || "").trim();
+  return name || undefined;
+}
+
+async function readResponseBytes(res: Response, maxBytes?: number): Promise<Buffer> {
+  if (!res.body) {
+    const data = Buffer.from(await res.arrayBuffer());
+    if (maxBytes !== undefined && data.length > maxBytes) {
+      throw new IpasenAttachmentTooLargeError(data.length, maxBytes);
+    }
+    return data;
+  }
+
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const reader = res.body.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (maxBytes !== undefined && total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new IpasenAttachmentTooLargeError(total, maxBytes);
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
 }
 
 export function redactIpasenSecrets(input: string, secrets: Array<string | undefined> = []): string {
@@ -313,6 +383,28 @@ export function formatIsoDate(date: Date): string {
   const m = String(date.getUTCMonth() + 1).padStart(2, "0");
   const d = String(date.getUTCDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+function normalizeEnrollment(value: unknown): string | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : undefined;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed || undefined;
+  }
+  return undefined;
+}
+
+// Real data marks an ungraded activity with the text "Sin Calificar" in the grade field.
+const UNGRADED_MARKERS = new Set(["sin calificar", "sin calificacion", "no calificado"]);
+
+function normalizeGradeValue(value: unknown): string | number | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (UNGRADED_MARKERS.has(foldText(trimmed))) return undefined;
+    return trimmed || undefined;
+  }
+  return undefined;
 }
 
 export type IpasenClientOptions = {
@@ -436,11 +528,7 @@ export class IpasenClient {
     throw new IpasenAuthError(status, `Login rejected (${status}): ${detail}`);
   }
 
-  async get<T = unknown>(
-    endpoint: string,
-    params?: Record<string, string | number | boolean | undefined | null>,
-    retry = true,
-  ): Promise<T> {
+  private async fetchAuthorized(url: string, retry = true): Promise<Response> {
     let token = this.store.load()?.accessToken;
     if (!token) {
       const result = await this.login();
@@ -453,6 +541,83 @@ export class IpasenClient {
       }
     }
 
+    const baseOrigin = new URL(this.baseUrl).origin;
+    let currentUrl = new URL(url, this.baseUrl);
+    if (currentUrl.origin !== baseOrigin) {
+      throw new Error(`Refusing to send iPasen token to another host: ${currentUrl.host}`);
+    }
+
+    let res: Response | undefined;
+    for (let hop = 0; hop <= IPASEN_MAX_REDIRECTS; hop += 1) {
+      res = await this.fetchImpl(currentUrl.toString(), {
+        method: "GET",
+        headers: {
+          "Accept-Charset": "utf-8",
+          "User-Agent": IPASEN_USER_AGENT,
+          Authorization: `Bearer ${token}`,
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+
+      // Defense in depth: reject if a custom fetchImpl followed a cross-origin redirect anyway.
+      if (res.url) {
+        const finalUrl = new URL(res.url, currentUrl);
+        if (finalUrl.origin !== baseOrigin) {
+          await res.body?.cancel().catch(() => {});
+          throw new Error(`Refusing redirect to another host: ${finalUrl.host}`);
+        }
+      }
+
+      if (!REDIRECT_STATUSES.has(res.status)) {
+        break;
+      }
+
+      const location = res.headers.get("location");
+      await res.body?.cancel().catch(() => {});
+      if (!location) {
+        throw new Error(`Redirect response (${res.status}) missing Location header`);
+      }
+
+      const nextUrl = new URL(location, currentUrl);
+      if (nextUrl.origin !== baseOrigin) {
+        throw new Error(`Refusing redirect to another host: ${nextUrl.host}`);
+      }
+      if (hop === IPASEN_MAX_REDIRECTS) {
+        throw new Error(`Too many redirects (max ${IPASEN_MAX_REDIRECTS})`);
+      }
+
+      const hopRenewed = res.headers.get("token-renew");
+      if (hopRenewed) {
+        token = hopRenewed;
+        this.store.save({ accessToken: hopRenewed });
+      }
+      currentUrl = nextUrl;
+    }
+
+    if (!res) {
+      throw new Error("No HTTP response received");
+    }
+
+    if (res.status === 401 && retry) {
+      await res.body?.cancel().catch(() => {});
+      this.store.save({ accessToken: undefined });
+      return this.fetchAuthorized(url, false);
+    }
+
+    const renewed = res.headers.get("token-renew");
+    if (renewed && res.status !== 401) {
+      this.store.save({ accessToken: renewed });
+    }
+
+    return res;
+  }
+
+  async get<T = unknown>(
+    endpoint: string,
+    params?: Record<string, string | number | boolean | undefined | null>,
+    retry = true,
+  ): Promise<T> {
     const url = new URL(endpoint.replace(/^\/+/, ""), this.baseUrl);
     if (params) {
       for (const [key, value] of Object.entries(params)) {
@@ -461,25 +626,7 @@ export class IpasenClient {
       }
     }
 
-    const res = await this.fetchImpl(url.toString(), {
-      method: "GET",
-      headers: {
-        "Accept-Charset": "utf-8",
-        "User-Agent": IPASEN_USER_AGENT,
-        Authorization: `Bearer ${token}`,
-      },
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
-
-    const renewed = res.headers.get("token-renew");
-    if (renewed) {
-      this.store.save({ accessToken: renewed });
-    }
-
-    if (res.status === 401 && retry) {
-      this.store.save({ accessToken: undefined });
-      return this.get<T>(endpoint, params, false);
-    }
+    const res = await this.fetchAuthorized(url.toString(), retry);
 
     const text = await res.text();
     let body: Record<string, unknown>;
@@ -516,6 +663,51 @@ export class IpasenClient {
 
     const payload = "data" in body ? body.data : body;
     return cleanIpasenPayload(payload) as T;
+  }
+
+  async downloadAttachment(
+    attachmentUrl: string,
+    options: { maxBytes?: number } = {},
+  ): Promise<IpasenDownloadedAttachment> {
+    const url = new URL(attachmentUrl, this.baseUrl);
+    // The bearer token only ever goes to the iPasen API origin.
+    if (url.origin !== new URL(this.baseUrl).origin) {
+      throw new Error(`Attachment URL is not on the iPasen host: ${url.host}`);
+    }
+
+    const res = await this.fetchAuthorized(url.toString(), true);
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      const message = redactIpasenSecrets(
+        `attachment download: HTTP ${res.status}`,
+        this.getSecretsForRedaction(),
+      );
+      if (res.status === 401) {
+        this.store.save({ accessToken: undefined });
+        throw new IpasenAuthError(401, message);
+      }
+      throw new Error(message);
+    }
+
+    const maxBytes = options.maxBytes;
+    const rawLength = res.headers.get("content-length");
+    if (maxBytes !== undefined && rawLength !== null) {
+      const contentLength = Number(rawLength);
+      if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+        await res.body?.cancel().catch(() => {});
+        throw new IpasenAttachmentTooLargeError(contentLength, maxBytes);
+      }
+    }
+
+    const data = await readResponseBytes(res, maxBytes);
+    const mimeType = (res.headers.get("content-type") || "").split(";")[0]?.trim().toLowerCase() || "";
+    const fileName = parseContentDispositionFileName(res.headers.get("content-disposition"));
+
+    return {
+      data,
+      mimeType,
+      ...(fileName ? { fileName } : {}),
+    };
   }
 
   async getInfoSession(): Promise<{ sons: Array<Record<string, unknown>> }> {
@@ -585,19 +777,32 @@ export class IpasenClient {
       // info-session alone is enough if home fails transiently.
     }
 
+    const sessionByEnrollment = new Map<string, Record<string, unknown>>();
+    for (const son of sessionSons) {
+      const enrollment = normalizeEnrollment(son.enrollment);
+      if (enrollment && !sessionByEnrollment.has(enrollment)) {
+        sessionByEnrollment.set(enrollment, son);
+      }
+    }
+
     const childrenByKey = new Map<string, IpasenChild>();
     const childKeyBySimpleName = new Map<string, string>();
+    const childKeyByEnrollment = new Map<string, string>();
     const seenEnrollmentByChild = new Map<string, Set<string>>();
 
     const upsertChildCentre = (
       childInfo: { fullname?: string; simpleName?: string; age?: number },
       centre: IpasenCentre,
-    ) => {
-      if (!centre.enrollment) return;
+      forcedKey?: string,
+    ): string | undefined => {
+      if (!centre.enrollment) return undefined;
       const simple = (childInfo.simpleName || "").trim();
       const full = (childInfo.fullname || simple || centre.enrollment).trim();
+      const existingByEnrollment = childKeyByEnrollment.get(centre.enrollment);
       const existingBySimple = simple ? childKeyBySimpleName.get(foldText(simple)) : undefined;
       const key =
+        forcedKey ||
+        existingByEnrollment ||
         (childInfo.fullname ? foldText(childInfo.fullname) : undefined) ||
         existingBySimple ||
         foldText(full);
@@ -614,11 +819,15 @@ export class IpasenClient {
         childrenByKey.set(key, child);
         if (simple) childKeyBySimpleName.set(foldText(simple), key);
         seenEnrollmentByChild.set(key, new Set());
+      } else if (child.age === undefined && childInfo.age !== undefined) {
+        child.age = childInfo.age;
       }
+
+      childKeyByEnrollment.set(centre.enrollment, key);
 
       const seen = seenEnrollmentByChild.get(key)!;
       if (seen.has(centre.enrollment)) {
-        // Enrich missing fields from home if info-session omitted them.
+        // Enrich missing fields if the other endpoint omitted them.
         const existing = child.centres.find((c) => c.enrollment === centre.enrollment);
         if (existing) {
           if (!existing.schoolName && centre.schoolName) existing.schoolName = centre.schoolName;
@@ -627,15 +836,57 @@ export class IpasenClient {
           if (!existing.unit && centre.unit) existing.unit = centre.unit;
           if (!existing.tutor && centre.tutor) existing.tutor = centre.tutor;
         }
-        return;
+        return key;
       }
 
       seen.add(centre.enrollment);
       child.centres.push(centre);
+      return key;
     };
 
+    // home groups all centres under one entry per child; process it first so enrollments merge even if names differ.
+    if (home) {
+      for (const son of home.sons) {
+        const matchingSessions = son.enrollments
+          .map((e) => normalizeEnrollment(e.enrollment))
+          .filter((id): id is string => Boolean(id))
+          .map((id) => sessionByEnrollment.get(id))
+          .filter((s): s is Record<string, unknown> => Boolean(s));
+        const firstSession = matchingSessions[0];
+        const fullname =
+          son.fullname ||
+          (typeof firstSession?.fullname === "string" ? firstSession.fullname : undefined);
+        const simpleName =
+          son.simpleName ||
+          (typeof firstSession?.simpleName === "string" ? firstSession.simpleName : undefined);
+        const age = matchingSessions.find((s) => typeof s.age === "number")?.age as
+          | number
+          | undefined;
+
+        let groupKey: string | undefined;
+        for (const e of son.enrollments) {
+          const enrollment = normalizeEnrollment(e.enrollment);
+          if (!enrollment) continue;
+          const session = sessionByEnrollment.get(enrollment);
+          groupKey = upsertChildCentre(
+            { fullname, simpleName, age },
+            {
+              enrollment,
+              centerCode: String(e.center || e.centerCode || session?.centerCode || ""),
+              schoolName: String(e.denomination || e.description || session?.description || ""),
+              course: String(e.course || session?.course || ""),
+              unit: String(e.unit || e.unity || session?.unity || ""),
+              tutor: String(e.tutor || session?.tutor || ""),
+            },
+            groupKey,
+          );
+        }
+      }
+    }
+
     for (const son of sessionSons) {
-      const enrollment = son.enrollment !== undefined ? String(son.enrollment) : "";
+      const enrollment = normalizeEnrollment(son.enrollment);
+      if (!enrollment) continue;
       upsertChildCentre(
         {
           fullname: typeof son.fullname === "string" ? son.fullname : undefined,
@@ -651,28 +902,6 @@ export class IpasenClient {
           tutor: String(son.tutor || ""),
         },
       );
-    }
-
-    if (home) {
-      for (const son of home.sons) {
-        for (const e of son.enrollments) {
-          const enrollment = e.enrollment !== undefined ? String(e.enrollment) : "";
-          upsertChildCentre(
-            {
-              fullname: son.fullname,
-              simpleName: son.simpleName,
-            },
-            {
-              enrollment,
-              centerCode: String(e.center || e.centerCode || ""),
-              schoolName: String(e.denomination || e.description || ""),
-              course: String(e.course || ""),
-              unit: String(e.unit || e.unity || ""),
-              tutor: String(e.tutor || ""),
-            },
-          );
-        }
-      }
     }
 
     return [...childrenByKey.values()];
@@ -715,6 +944,7 @@ export class IpasenClient {
       for (const msg of batch) {
         if (Number(msg.id) === messageId) found.push(msg);
       }
+      // `pages` in the real response echoes the requested page, not a total: page until empty.
       if (batch.length === 0 || (found.length > 0 && batch.every((m) => Number(m.id) !== messageId))) {
         break;
       }
@@ -727,8 +957,11 @@ export class IpasenClient {
     const first = found[0]!;
     const enrollments: string[] = [];
     const students: string[] = [];
+    const attachments: { name: string; url?: string }[] = [];
+    const seenAttachments = new Set<string>();
+
     for (const copy of found) {
-      const enrollment = copy.enrollment !== undefined ? String(copy.enrollment) : "";
+      const enrollment = normalizeEnrollment(copy.enrollment);
       if (enrollment && !enrollments.includes(enrollment)) {
         enrollments.push(enrollment);
       }
@@ -736,17 +969,19 @@ export class IpasenClient {
       if (student && !students.includes(student)) {
         students.push(student);
       }
+      const rawAttachments = Array.isArray(copy.attachments)
+        ? (copy.attachments as Array<Record<string, unknown>>)
+        : [];
+      for (const a of rawAttachments) {
+        const name = String(a.attachmentName || a.name || "").trim();
+        if (!name) continue;
+        const url = typeof a.url === "string" ? a.url : undefined;
+        const key = `${name}\0${url ?? ""}`;
+        if (seenAttachments.has(key)) continue;
+        seenAttachments.add(key);
+        attachments.push({ name, url });
+      }
     }
-
-    const rawAttachments = Array.isArray(first.attachments)
-      ? (first.attachments as Array<Record<string, unknown>>)
-      : [];
-    const attachments = rawAttachments
-      .map((a) => ({
-        name: String(a.attachmentName || a.name || "").trim(),
-        url: typeof a.url === "string" ? a.url : undefined,
-      }))
-      .filter((a) => Boolean(a.name));
 
     return {
       id: messageId,
@@ -791,26 +1026,29 @@ export class IpasenClient {
               ? (diary.note_array as Array<Record<string, unknown>>)
               : [];
             for (const note of noteArray) {
-              if (note.note !== undefined && note.note !== null && note.note !== "") {
+              const grade = normalizeGradeValue(note.note);
+              if (grade !== undefined) {
                 scores.push({
-                  grade: note.note as string | number,
+                  grade,
                   criterion: typeof note.description === "string" ? note.description : undefined,
                 });
               }
             }
           }
           for (const note of directNotes) {
-            if (note.note !== undefined && note.note !== null && note.note !== "") {
+            const grade = normalizeGradeValue(note.note);
+            if (grade !== undefined) {
               scores.push({
-                grade: note.note as string | number,
+                grade,
                 criterion: typeof note.description === "string" ? note.description : undefined,
               });
             }
           }
 
-          const overall = diaryScores
-            .map((d) => d.note)
-            .filter((n): n is string | number => n !== undefined && n !== null && n !== "");
+          const activityGrade = normalizeGradeValue(activity.note);
+          const diaryGrade = diaryScores
+            .map((d) => normalizeGradeValue(d.note))
+            .find((n) => n !== undefined);
           const comments = diaryScores
             .map((d) => d.comment)
             .filter((c): c is string => typeof c === "string" && Boolean(c.trim()));
@@ -831,7 +1069,7 @@ export class IpasenClient {
                   : undefined,
             date: typeof activity.start_date === "string" ? activity.start_date : undefined,
             delivered,
-            grade: overall[0],
+            grade: activityGrade ?? diaryGrade,
             criteriaGrades: scores,
             comment: comments[0],
           });
@@ -923,15 +1161,44 @@ export class IpasenClient {
         flat.push(row);
       }
     }
-    return flat.map((item) => ({
-      code: String(item.codeabsence || ""),
-      date: String(item.dateabsence || ""),
-      section: typeof item.section === "string" ? item.section : undefined,
-      subject: typeof item.subject === "string" ? item.subject : undefined,
-      canJustify: Boolean(item.canjustified),
-      justified: Boolean(item.codejustification || item.motive),
-      motive: typeof item.motive === "string" ? item.motive : undefined,
-    }));
+    return flat.map((item) => {
+      const rawType = typeof item.type === "string" ? item.type.trim().toUpperCase() : "";
+      let type: IpasenAbsenceType;
+      let justified: boolean;
+      let late: boolean;
+      if (rawType === "J") {
+        type = "J";
+        justified = true;
+        late = false;
+      } else if (rawType === "I") {
+        type = "I";
+        justified = false;
+        late = false;
+      } else if (rawType === "R") {
+        type = "R";
+        justified = false;
+        late = true;
+      } else {
+        justified = Boolean(item.codejustification || item.motive);
+        type = justified ? "J" : "I";
+        late = false;
+      }
+      return {
+        code:
+          item.codeabsence !== undefined && item.codeabsence !== null
+            ? String(item.codeabsence)
+            : "",
+        date: String(item.dateabsence || ""),
+        type,
+        typeText: typeof item.typetext === "string" ? item.typetext : undefined,
+        section: typeof item.section === "string" ? item.section : undefined,
+        subject: typeof item.subject === "string" ? item.subject : undefined,
+        canJustify: Boolean(item.canjustified),
+        justified,
+        late,
+        motive: typeof item.motive === "string" ? item.motive : undefined,
+      };
+    });
   }
 
   async getAgenda(initDate: string, endDate: string): Promise<IpasenAgendaEvent[]> {
@@ -950,6 +1217,7 @@ export class IpasenClient {
         title: String(e.title),
         description: typeof e.description === "string" ? e.description : undefined,
         category: typeof e.category === "string" ? e.category : undefined,
+        enrollment: normalizeEnrollment(e.enrollment),
       }))
       .sort((a, b) => spanishDateToIso(a.initDate).localeCompare(spanishDateToIso(b.initDate)));
   }
@@ -1023,7 +1291,7 @@ export function mergeMessageCopies(
       item.hasAttachments = item.hasAttachments || Boolean(m.has_adj);
     }
 
-    const enrollment = m.enrollment !== undefined ? String(m.enrollment) : "";
+    const enrollment = normalizeEnrollment(m.enrollment);
     if (enrollment && !item.enrollments.includes(enrollment)) {
       item.enrollments.push(enrollment);
     }

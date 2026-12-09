@@ -3,7 +3,7 @@ import { appLogger } from "../appLogger.js";
 import { recordEvent } from "../db/database.js";
 import {
   renderChatBlock,
-  selectPictures,
+  selectMedia,
   type StructuredSummary,
   type SummaryPicture,
 } from "./structuredSummary.js";
@@ -14,6 +14,12 @@ export type DeliveryTarget = {
   name: string;
   sendText: (html: string) => Promise<void>;
   sendPhoto: (photo: Buffer, caption: string) => Promise<void>;
+  sendDocument?: (
+    document: Buffer,
+    fileName: string,
+    mimeType: string,
+    caption: string,
+  ) => Promise<void>;
 };
 
 export type DeliveryOutcome = {
@@ -23,6 +29,7 @@ export type DeliveryOutcome = {
   // A chat failed but could not be matched to its messages; nothing should be marked processed.
   unresolvedFailure: boolean;
   sentPictures: SummaryPicture[];
+  sentDocuments: SummaryPicture[];
 };
 
 function errorMessage(err: unknown): string {
@@ -35,8 +42,8 @@ function resolveChatJids(chatJid: string | undefined, chatName: string, messages
   return [...new Set(messages.filter((message) => message.chatLabel === chatName).map((m) => m.chatJid))];
 }
 
-// Chat by chat: its text block to every target, then its pictures. A failed chat is
-// reported so its messages stay unprocessed; a failed picture is only logged.
+// Chat by chat: its text block to every target, then its pictures and documents. A failed chat is
+// reported so its messages stay unprocessed; a failed picture or document is only logged.
 export async function deliverDigest(
   summary: StructuredSummary,
   messages: WhatsappMessage[],
@@ -49,6 +56,7 @@ export async function deliverDigest(
     failedChatJids: new Set(),
     unresolvedFailure: false,
     sentPictures: [],
+    sentDocuments: [],
   };
 
   // Nothing for the reader: post nothing rather than a "no updates" placeholder.
@@ -58,10 +66,13 @@ export async function deliverDigest(
   }
 
   const byId = new Map(messages.map((message) => [message.messageId, message]));
+  const canDeliverDocument = targets.length === 0 || targets.some((t) => Boolean(t.sendDocument));
 
   for (const chat of summary.chats) {
-    const pictures = selectPictures(chat, byId);
-    if (chat.actionItems.length === 0 && chat.notes.length === 0 && pictures.length === 0) {
+    const mediaItems = selectMedia(chat, byId).filter(
+      (item) => item.kind === "picture" || canDeliverDocument,
+    );
+    if (chat.actionItems.length === 0 && chat.notes.length === 0 && mediaItems.length === 0) {
       outcome.skippedChats += 1;
       continue;
     }
@@ -83,29 +94,50 @@ export async function deliverDigest(
     }
     outcome.deliveredChats += 1;
 
-    for (const picture of pictures) {
+    for (const media of mediaItems) {
       let sent = false;
+      const isDocument = media.kind === "document";
+      const eventType = isDocument ? "digest.document_delivery_failed" : "digest.picture_delivery_failed";
+      const label = isDocument ? "document" : "picture";
       try {
-        const photo = readFile(picture.filePath);
+        const bytes = readFile(media.filePath);
         for (const target of targets) {
+          if (isDocument && !target.sendDocument) continue;
           try {
-            await target.sendPhoto(photo, picture.caption);
+            if (isDocument) {
+              await target.sendDocument!(bytes, media.fileName, media.mimeType, media.caption);
+            } else {
+              await target.sendPhoto(bytes, media.caption);
+            }
             sent = true;
           } catch (err) {
-            recordEvent("warn", "digest.picture_delivery_failed", "Failed to send a digest picture", {
-              messageId: picture.messageId,
+            appLogger.warn(`Digest ${label} delivery failed`, {
+              messageId: media.messageId,
+              target: target.name,
+              error: errorMessage(err),
+            });
+            recordEvent("warn", eventType, `Failed to send a digest ${label}`, {
+              messageId: media.messageId,
               target: target.name,
               error: errorMessage(err),
             });
           }
         }
       } catch (err) {
-        recordEvent("warn", "digest.picture_delivery_failed", "Failed to read a digest picture", {
-          messageId: picture.messageId,
+        appLogger.warn(`Failed to read a digest ${label}`, {
+          messageId: media.messageId,
+          error: errorMessage(err),
+        });
+        recordEvent("warn", eventType, `Failed to read a digest ${label}`, {
+          messageId: media.messageId,
           error: errorMessage(err),
         });
       }
-      if (sent) outcome.sentPictures.push({ messageId: picture.messageId, caption: picture.caption });
+      if (sent) {
+        const entry = { messageId: media.messageId, caption: media.caption };
+        if (isDocument) outcome.sentDocuments.push(entry);
+        else outcome.sentPictures.push(entry);
+      }
     }
   }
 

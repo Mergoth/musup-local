@@ -1,12 +1,19 @@
 import type http from "http";
 import { recordEvent } from "../../db/database.js";
+import { enqueueMedia } from "../../media/mediaWorker.js";
 import { emitSourceItems } from "../registry.js";
-import { collectIpasenAccount, connectIpasenAccount, getIpasenSourceHealth } from "./collector.js";
+import {
+  collectIpasenAccountWithStats,
+  connectIpasenAccount,
+  getIpasenSourceHealth,
+} from "./collector.js";
 import {
   deleteIpasenAccount,
   getIpasenAccount,
+  getIpasenSettings,
   listPublicIpasenAccounts,
   updateIpasenAccount,
+  updateIpasenSettings,
   upsertIpasenAccount,
 } from "./configStore.js";
 
@@ -32,8 +39,36 @@ export async function handleIpasenRoute(
   if (req.method === "GET" && url.pathname === "/api/sources/ipasen/accounts") {
     sendJson(res, 200, {
       accounts: listPublicIpasenAccounts(),
+      settings: getIpasenSettings(),
       health: getIpasenSourceHealth(),
     });
+    return true;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/sources/ipasen/settings") {
+    sendJson(res, 200, getIpasenSettings());
+    return true;
+  }
+
+  if (req.method === "PUT" && url.pathname === "/api/sources/ipasen/settings") {
+    try {
+      const raw = (await readJsonBody(req)) as Record<string, unknown>;
+      if (
+        !Array.isArray(raw.ignoreTopics) ||
+        !raw.ignoreTopics.every((t) => typeof t === "string")
+      ) {
+        sendJson(res, 400, { status: "error", error: "ignoreTopics must be an array of strings" });
+        return true;
+      }
+      const settings = updateIpasenSettings({ ignoreTopics: raw.ignoreTopics });
+      recordEvent("info", "ipasen.settings_updated", "iPasen settings updated", {
+        ignoreTopics: settings.ignoreTopics,
+      });
+      sendJson(res, 200, settings);
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error(String(err));
+      sendJson(res, 400, { status: "error", error: error.message });
+    }
     return true;
   }
 
@@ -157,15 +192,20 @@ export async function handleIpasenRoute(
         return true;
       }
       let saved = 0;
-      const collected = await collectIpasenAccount(account, {
+      const result = await collectIpasenAccountWithStats(account, {
         emit: (items) => {
           saved += emitSourceItems(items);
         },
+        onMediaReady: enqueueMedia,
       });
+      const stats = result?.stats;
       sendJson(res, 200, {
         ok: true,
-        collected: collected.length,
+        collected: result?.items.length ?? 0,
         saved,
+        ignored: stats?.ignored ?? 0,
+        ignoredByTopic: stats?.ignoredByTopic ?? {},
+        merged: stats?.merged ?? 0,
         health: getIpasenSourceHealth(),
       });
     } catch (err) {

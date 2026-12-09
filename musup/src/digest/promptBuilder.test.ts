@@ -56,3 +56,25 @@ test("buildPrompt contains configured ownerProfile and default when empty", () =
   const defaultPrompt = buildPrompt([], new Date(0), new Date(1000));
   assert.match(defaultPrompt, /Not described\./);
 });
+
+test("sendable image and PDF attachments are exposed in structured input", () => {
+  const messages: WhatsappMessage[] = [
+    {
+      ...base,
+      source: "ipasen",
+      kind: "message",
+      messageId: "ipasen:msg:10",
+      messageType: "message",
+      text: "Excursión\n📎 flyer.jpg, form.pdf\n[picture: flyer.jpg] Poster\n[pdf: form.pdf] Bring 10 EUR",
+      sendableAttachments: [
+        { mediaId: "ipasen:msg:10#att:0", kind: "picture", filePath: "/m/flyer.jpg", fileName: "flyer.jpg" },
+        { mediaId: "ipasen:msg:10#att:1", kind: "document", filePath: "/m/form.pdf", fileName: "form.pdf" },
+      ],
+    },
+  ];
+  const input = JSON.parse(buildStructuredInput(messages, new Date(0), new Date(1000), "English"));
+  assert.deepEqual(input.chats[0].messages[0].attachments, [
+    { id: "ipasen:msg:10#att:0", name: "flyer.jpg", kind: "picture", sendable: true },
+    { id: "ipasen:msg:10#att:1", name: "form.pdf", kind: "document", sendable: true },
+  ]);
+});

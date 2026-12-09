@@ -1,0 +1,57 @@
+{
+  "params": {
+    "enrollment": "1002"
+  },
+  "body": {
+    "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONResponseImpl",
+    "success": true,
+    "message": "OK",
+    "data": [
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ConvocatoriaDTO",
+        "course": "course 320",
+        "isFinished": false,
+        "dateStart": "25/09/2026",
+        "dateFinish": "26/09/2026",
+        "isActive": true,
+        "idCenter": 1137,
+        "subjects": []
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ConvocatoriaDTO",
+        "course": "course 321",
+        "isFinished": false,
+        "dateStart": "27/09/2026",
+        "dateFinish": "28/09/2026",
+        "isActive": true,
+        "idCenter": 1138,
+        "subjects": []
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ConvocatoriaDTO",
+        "course": "course 322",
+        "isFinished": true,
+        "dateStart": "29/09/2026",
+        "dateFinish": "30/09/2026",
+        "isActive": true,
+        "idCenter": 1139,
+        "subjects": []
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ConvocatoriaDTO",
+        "course": "course 323",
+        "isFinished": false,
+        "dateStart": "01/10/2026",
+        "dateFinish": "02/10/2026",
+        "isActive": false,
+        "idCenter": 1140,
+        "subjects": []
+      }
+    ],
+    "errors": [],
+    "meta": {
+      "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONMetaImpl",
+      "version": "1.0"
+    }
+  }
+}

@@ -29,7 +29,7 @@ import { listSummaries, purgeOldSummaries } from "./digest/summaryStore.js";
 import { listBackfillRequests, requestChatBackfill } from "./whatsappBackfill.js";
 import { testWhatsappDelivery } from "./whatsappDelivery.js";
 import { refreshDigestScheduler } from "./digest/scheduler.js";
-import type { LlmConnectionConfig, ModelTarget } from "./digest/llmClient.js";
+import { getModelConfig, type LlmConnectionConfig, type ModelTarget } from "./digest/llmClient.js";
 import { testModel } from "./media/mediaModels.js";
 import {
   testTelegramConnection,
@@ -38,6 +38,7 @@ import {
 import {
   getSettings,
   getAdminPasswordHash,
+  getPublicSettings,
   hasAdminPassword,
   listChats,
   listEvents,
@@ -46,6 +47,7 @@ import {
   setChatSubscribed,
   updateSettings,
   validateWhatsappDeliveryTarget,
+  SECRET_SETTING_KEYS,
   type AppSettings,
 } from "./db/database.js";
 import { getLatestQr, getRuntimeState } from "./runtimeState.js";
@@ -112,7 +114,13 @@ function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
   });
 }
 
-function cleanSettingsPatch(input: unknown): Partial<AppSettings> {
+const MODEL_URL_KEY_PAIRS = [
+  ["llmApiUrl", "llmApiKey"],
+  ["visionApiUrl", "visionApiKey"],
+  ["transcriptionApiUrl", "transcriptionApiKey"],
+] as const;
+
+function cleanSettingsPatch(input: unknown, current: AppSettings = getSettings()): Partial<AppSettings> {
   if (!input || typeof input !== "object") return {};
   const raw = input as Record<string, unknown>;
   const patch: Partial<AppSettings> = {};
@@ -138,15 +146,23 @@ function cleanSettingsPatch(input: unknown): Partial<AppSettings> {
   if (typeof raw.digestTimezone === "string") patch.digestTimezone = raw.digestTimezone;
   if (typeof raw.llmApiUrl === "string") patch.llmApiUrl = raw.llmApiUrl;
   if (typeof raw.llmModel === "string") patch.llmModel = raw.llmModel;
-  if (typeof raw.llmApiKey === "string") patch.llmApiKey = raw.llmApiKey;
   if (typeof raw.visionApiUrl === "string") patch.visionApiUrl = raw.visionApiUrl;
   if (typeof raw.visionModel === "string") patch.visionModel = raw.visionModel;
-  if (typeof raw.visionApiKey === "string") patch.visionApiKey = raw.visionApiKey;
   if (typeof raw.transcriptionApiUrl === "string") patch.transcriptionApiUrl = raw.transcriptionApiUrl;
   if (typeof raw.transcriptionModel === "string") patch.transcriptionModel = raw.transcriptionModel;
-  if (typeof raw.transcriptionApiKey === "string") patch.transcriptionApiKey = raw.transcriptionApiKey;
-  if (typeof raw.telegramBotToken === "string") {
-    patch.telegramBotToken = raw.telegramBotToken;
+  // Secrets are write-only: omitted or "" keeps the stored value, a non-empty string replaces it,
+  // and an explicit null clears it (e.g. {"llmApiKey": null}).
+  for (const key of SECRET_SETTING_KEYS) {
+    const value = raw[key];
+    if (value === null) patch[key] = "";
+    else if (typeof value === "string" && value) patch[key] = value;
+  }
+  // Changing a target's API URL without a new key clears its stored key so it is never sent to a new endpoint.
+  for (const [urlKey, keyName] of MODEL_URL_KEY_PAIRS) {
+    const nextUrl = patch[urlKey];
+    if (nextUrl !== undefined && nextUrl.trim() !== current[urlKey].trim() && !patch[keyName]) {
+      patch[keyName] = "";
+    }
   }
   if (Array.isArray(raw.telegramChatIds)) {
     patch.telegramChatIds = raw.telegramChatIds.filter(
@@ -162,16 +178,25 @@ function cleanModelTarget(input: unknown): ModelTarget {
   return target === "vision" || target === "transcription" ? target : "digest";
 }
 
-function cleanLlmTestConfig(input: unknown): LlmConnectionConfig {
+// An empty key in a test request means "use the stored key", since the UI never receives it.
+// The stored key is only sent to the stored URL, so the test cannot be used to read it out.
+function cleanLlmTestConfig(input: unknown, target: ModelTarget): LlmConnectionConfig {
   if (!input || typeof input !== "object") {
     throw new Error("Expected LLM test settings");
   }
 
   const raw = input as Record<string, unknown>;
+  const llmApiUrl = typeof raw.llmApiUrl === "string" ? raw.llmApiUrl.trim() : "";
+  const stored = getModelConfig(getSettings(), target);
   return {
-    llmApiUrl: typeof raw.llmApiUrl === "string" ? raw.llmApiUrl.trim() : "",
+    llmApiUrl,
     llmModel: typeof raw.llmModel === "string" ? raw.llmModel.trim() : "",
-    llmApiKey: typeof raw.llmApiKey === "string" ? raw.llmApiKey : "",
+    llmApiKey:
+      typeof raw.llmApiKey === "string" && raw.llmApiKey
+        ? raw.llmApiKey
+        : llmApiUrl && llmApiUrl === stored.llmApiUrl.trim()
+          ? stored.llmApiKey
+          : "",
   };
 }
 
@@ -181,13 +206,18 @@ function cleanTelegramTestConfig(input: unknown): TelegramConnectionConfig {
   }
 
   const raw = input as Record<string, unknown>;
+  const telegramBotToken =
+    typeof raw.telegramBotToken === "string" ? raw.telegramBotToken.trim() : "";
   return {
-    telegramBotToken:
-      typeof raw.telegramBotToken === "string" ? raw.telegramBotToken.trim() : "",
+    telegramBotToken: telegramBotToken || getSettings().telegramBotToken,
     telegramChatIds: Array.isArray(raw.telegramChatIds)
       ? raw.telegramChatIds.filter((value): value is string => typeof value === "string")
       : [],
   };
+}
+
+function redactSecret(message: string, secret: string): string {
+  return secret ? message.split(secret).join("[REDACTED]") : message;
 }
 
 function cleanPassword(input: unknown): string {
@@ -385,7 +415,7 @@ export function createServer(): http.Server {
     }
 
     if (req.method === "GET" && url.pathname === "/api/settings") {
-      sendJson(res, 200, getSettings());
+      sendJson(res, 200, getPublicSettings());
       return;
     }
 
@@ -445,13 +475,13 @@ export function createServer(): http.Server {
 
     if (req.method === "PUT" && url.pathname === "/api/settings") {
       try {
-        const patch = cleanSettingsPatch(await readJsonBody(req));
-        const settings = updateSettings(patch);
+        const patch = cleanSettingsPatch(await readJsonBody(req), getSettings());
+        updateSettings(patch);
         if ("digestCron" in patch || "digestTimes" in patch || "digestTimezone" in patch) {
           refreshDigestScheduler("settings.saved");
         }
         recordEvent("info", "settings.updated", "Settings updated", Object.keys(patch));
-        sendJson(res, 200, settings);
+        sendJson(res, 200, getPublicSettings());
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
         sendJson(res, 400, { status: "error", error: error.message });
@@ -461,10 +491,13 @@ export function createServer(): http.Server {
 
     if (req.method === "POST" && url.pathname === "/api/settings/test-llm") {
       let target: ModelTarget = "digest";
+      let apiKey = "";
       try {
         const body = await readJsonBody(req);
         target = cleanModelTarget(body);
-        const result = await testModel(target, cleanLlmTestConfig(body));
+        const testConfig = cleanLlmTestConfig(body, target);
+        apiKey = testConfig.llmApiKey;
+        const result = await testModel(target, testConfig);
         recordEvent("info", "settings.llm_test", "LLM test succeeded", {
           target,
           model: result.model,
@@ -472,14 +505,14 @@ export function createServer(): http.Server {
         });
         sendJson(res, 200, result);
       } catch (err) {
-        const error = err instanceof Error ? err : new Error(String(err));
+        const message = redactSecret(err instanceof Error ? err.message : String(err), apiKey);
         recordEvent("warn", "settings.llm_test_failed", "LLM test failed", {
           target,
-          error: error.message,
+          error: message,
         });
         sendJson(res, 400, {
           ok: false,
-          error: error.message,
+          error: message,
         });
       }
       return;
@@ -633,11 +666,16 @@ export function createServer(): http.Server {
   });
 }
 
-export function startServer(port = config.port): http.Server {
+export function startServer(port = config.port, host = config.host): http.Server {
   const server = createServer();
-  server.listen(port, () => {
-    appLogger.info("HTTP server listening", { port });
-  });
+  const onListening = () => {
+    appLogger.info("HTTP server listening", { port, host: host || "all interfaces" });
+  };
+  if (host) {
+    server.listen(port, host, onListening);
+  } else {
+    server.listen(port, onListening);
+  }
 
   return server;
 }

@@ -1,0 +1,271 @@
+{
+  "params": {
+    "id": "1052",
+    "page": "2"
+  },
+  "body": {
+    "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONResponseImpl",
+    "success": true,
+    "message": "OK",
+    "data": {
+      "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.PaginaConversacionDTO",
+      "pages": 2,
+      "messages": [
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.MensajeConversacionDTO",
+          "id": 1120,
+          "id_message": 1121,
+          "enrollment": 1074,
+          "student": "student 275",
+          "subject": "subject 276",
+          "body_message": "<p>Invented message body 277.</p>",
+          "date": "06/12/2026 10:30",
+          "hasAttachment": false,
+          "isread": false,
+          "canreply": true,
+          "type": 1051,
+          "attachments": [],
+          "isDrawingPin": false,
+          "isFavorite": false,
+          "tags": []
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.MensajeConversacionDTO",
+          "id": 1122,
+          "id_message": 1123,
+          "enrollment": 1002,
+          "student": "student 278",
+          "subject": "subject 279",
+          "body_message": "<p>Invented message body 280.</p>",
+          "date": "07/12/2026 10:30",
+          "hasAttachment": true,
+          "isread": false,
+          "canreply": true,
+          "type": 1051,
+          "attachments": [
+            {
+              "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.AdjuntoConversacionDTO",
+              "id": 1124,
+              "attachmentName": "attachment-281.png",
+              "url": "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men?code=1124",
+              "type": "png"
+            },
+            {
+              "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.AdjuntoConversacionDTO",
+              "id": 1125,
+              "attachmentName": "attachment-282.png",
+              "url": "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men?code=1125",
+              "type": "png"
+            }
+          ],
+          "isDrawingPin": false,
+          "isFavorite": false,
+          "tags": []
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.MensajeConversacionDTO",
+          "id": 1126,
+          "id_message": 1127,
+          "enrollment": 1002,
+          "student": "student 283",
+          "subject": "subject 284",
+          "body_message": "<p>Invented message body 285.</p>",
+          "date": "08/12/2026 10:30",
+          "hasAttachment": false,
+          "isread": false,
+          "canreply": true,
+          "type": 1051,
+          "attachments": [],
+          "isDrawingPin": false,
+          "isFavorite": false,
+          "tags": []
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.MensajeConversacionDTO",
+          "id": 1128,
+          "id_message": 1129,
+          "enrollment": 1002,
+          "student": "student 286",
+          "subject": "subject 287",
+          "body_message": "<p>Invented message body 288.</p>",
+          "date": "09/12/2026 10:30",
+          "hasAttachment": false,
+          "isread": false,
+          "canreply": true,
+          "type": 1051,
+          "attachments": [],
+          "isDrawingPin": false,
+          "isFavorite": false,
+          "tags": []
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.MensajeConversacionDTO",
+          "id": 1070,
+          "id_message": 1071,
+          "enrollment": 1002,
+          "student": "student 289",
+          "subject": "subject 290",
+          "body_message": "<p>Invented message body 291.</p>",
+          "date": "10/12/2026 10:30",
+          "hasAttachment": false,
+          "isread": false,
+          "canreply": true,
+          "type": 1051,
+          "attachments": [],
+          "isDrawingPin": false,
+          "isFavorite": false,
+          "tags": []
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.MensajeConversacionDTO",
+          "id": 1064,
+          "id_message": 1065,
+          "enrollment": 1002,
+          "student": "student 292",
+          "subject": "subject 293",
+          "body_message": "<p>Invented message body 294.</p>",
+          "date": "11/12/2026 10:30",
+          "hasAttachment": true,
+          "isread": true,
+          "canreply": true,
+          "type": 1051,
+          "attachments": [
+            {
+              "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.AdjuntoConversacionDTO",
+              "id": 1130,
+              "attachmentName": "attachment-295.png",
+              "url": "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men?code=1130",
+              "type": "png"
+            }
+          ],
+          "isDrawingPin": false,
+          "isFavorite": false,
+          "tags": []
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.MensajeConversacionDTO",
+          "id": 1060,
+          "id_message": 1061,
+          "enrollment": 1002,
+          "student": "student 296",
+          "subject": "subject 297",
+          "body_message": "<p>Invented message body 298.</p>",
+          "date": "12/12/2026 10:30",
+          "hasAttachment": true,
+          "isread": false,
+          "canreply": true,
+          "type": 1051,
+          "attachments": [
+            {
+              "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.AdjuntoConversacionDTO",
+              "id": 1131,
+              "attachmentName": "attachment-299.png",
+              "url": "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men?code=1131",
+              "type": "png"
+            },
+            {
+              "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.AdjuntoConversacionDTO",
+              "id": 1132,
+              "attachmentName": "attachment-300.png",
+              "url": "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men?code=1132",
+              "type": "png"
+            }
+          ],
+          "isDrawingPin": false,
+          "isFavorite": false,
+          "tags": []
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.MensajeConversacionDTO",
+          "id": 1056,
+          "id_message": 1057,
+          "enrollment": 1002,
+          "student": "student 301",
+          "subject": "subject 302",
+          "body_message": "<p>Invented message body 303.</p>",
+          "date": "13/12/2026 10:30",
+          "hasAttachment": true,
+          "isread": false,
+          "canreply": true,
+          "type": 1051,
+          "attachments": [
+            {
+              "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.AdjuntoConversacionDTO",
+              "id": 1133,
+              "attachmentName": "attachment-304.png",
+              "url": "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men?code=1133",
+              "type": "png"
+            }
+          ],
+          "isDrawingPin": false,
+          "isFavorite": false,
+          "tags": []
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.MensajeConversacionDTO",
+          "id": 1054,
+          "id_message": 1055,
+          "enrollment": 1002,
+          "student": "student 305",
+          "subject": "subject 306",
+          "body_message": "<p>Invented message body 307.</p>",
+          "date": "15/09/2026 10:30",
+          "hasAttachment": true,
+          "isread": false,
+          "canreply": true,
+          "type": 1051,
+          "attachments": [
+            {
+              "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.AdjuntoConversacionDTO",
+              "id": 1134,
+              "attachmentName": "attachment-308.png",
+              "url": "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men?code=1134",
+              "type": "png"
+            },
+            {
+              "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.AdjuntoConversacionDTO",
+              "id": 1135,
+              "attachmentName": "attachment-309.png",
+              "url": "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men?code=1135",
+              "type": "png"
+            }
+          ],
+          "isDrawingPin": false,
+          "isFavorite": false,
+          "tags": []
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.MensajeConversacionDTO",
+          "id": 1052,
+          "id_message": 1053,
+          "enrollment": 1002,
+          "student": "student 310",
+          "subject": "subject 311",
+          "body_message": "<p>Invented message body 312.</p>",
+          "date": "16/09/2026 10:30",
+          "hasAttachment": true,
+          "isread": false,
+          "canreply": true,
+          "type": 1051,
+          "attachments": [
+            {
+              "@class": "es.juntadeandalucia.ced.seneca.mensajeria.models.dto.AdjuntoConversacionDTO",
+              "id": 1136,
+              "attachmentName": "attachment-313.png",
+              "url": "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men?code=1136",
+              "type": "png"
+            }
+          ],
+          "isDrawingPin": false,
+          "isFavorite": false,
+          "tags": []
+        }
+      ]
+    },
+    "errors": [],
+    "meta": {
+      "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONMetaImpl",
+      "version": "1.0"
+    }
+  }
+}

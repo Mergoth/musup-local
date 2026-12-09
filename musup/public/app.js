@@ -3,6 +3,7 @@ const state = {
   settings: null,
   chats: [],
   ipasenAccounts: [],
+  ipasenSettings: null,
   ipasenHealth: null,
   events: [],
   summaries: [],
@@ -172,6 +173,7 @@ function renderStatus() {
   $("#source-health-ipasen").textContent = sources.ipasen
     ? `${sources.ipasen.state}${sources.ipasen.detail ? ` · ${sources.ipasen.detail}` : ""}`
     : "needs_setup";
+  $("#ipasen-last-sync-summary").textContent = formatIpasenSyncCounts(sources.ipasen?.lastSync);
   $("#monitor-chat-total").textContent = chatStats.total ?? 0;
   $("#monitor-chat-subscribed").textContent = chatStats.subscribed ?? 0;
   $("#monitor-chat-types").textContent =
@@ -227,7 +229,10 @@ function renderSettings() {
     state.modelDraft = loadModelDraft(state.settings);
   }
   showModelFields(state.modelTab);
-  $("#telegram-bot-token").value = state.settings.telegramBotToken || "";
+  const telegramTokenSet = Boolean(state.settings.telegramBotTokenSet);
+  $("#telegram-bot-token").value = "";
+  $("#telegram-bot-token").placeholder = secretPlaceholder(telegramTokenSet);
+  $("#clear-telegram-token-button").disabled = !telegramTokenSet;
   $("#telegram-chat-ids").value = (state.settings.telegramChatIds || []).join(", ");
   const missing = getMissingSummarySettings(state.settings);
   $("#settings-readiness").textContent = missing.length
@@ -288,13 +293,18 @@ const modelFieldInputs = { url: "#llm-api-url", model: "#llm-model", key: "#llm-
 state.modelTab = "digest";
 state.modelDraft = null;
 
+// Secrets are write-only: inputs start empty and an empty value keeps the stored secret.
+function secretPlaceholder(isSet) {
+  return isSet ? "Saved, leave empty to keep" : "Not set";
+}
+
 function loadModelDraft(settings) {
   const draft = {};
   for (const [target, keys] of Object.entries(modelSettingKeys)) {
     draft[target] = {
       url: settings[keys.url] || "",
       model: settings[keys.model] || "",
-      key: settings[keys.key] || "",
+      key: "",
     };
   }
   return draft;
@@ -313,6 +323,11 @@ function showModelFields(target) {
   for (const [field, selector] of Object.entries(modelFieldInputs)) {
     $(selector).value = values[field];
   }
+  const keySet = Boolean(state.settings?.[`${modelSettingKeys[target].key}Set`]);
+  $(modelFieldInputs.key).placeholder = secretPlaceholder(keySet);
+  const clearKeyButton = $("#clear-llm-key-button");
+  clearKeyButton.disabled = !keySet;
+  clearKeyButton.setAttribute("aria-label", `Clear ${modelTabLabels[target]} API key`);
   $$(".model-tab").forEach((tab) => {
     const active = tab.dataset.modelTarget === target;
     tab.classList.toggle("active", active);
@@ -558,7 +573,7 @@ function formatDuration(seconds) {
 
 function getMissingSummarySettings(settings) {
   const missing = [];
-  if (!settings.llmApiKey) missing.push("LLM API key");
+  if (!settings.llmApiKeySet) missing.push("LLM API key");
   if (!settings.llmApiUrl) missing.push("LLM API URL");
   if (!settings.llmModel) missing.push("LLM model");
   return missing;
@@ -735,6 +750,7 @@ async function refreshAll() {
   state.settings = settings;
   state.chats = chats.chats || [];
   state.ipasenAccounts = ipasen.accounts || [];
+  state.ipasenSettings = ipasen.settings || null;
   state.ipasenHealth = ipasen.health || null;
   state.events = events.events || [];
   state.summaries = summaries.summaries || [];
@@ -765,6 +781,28 @@ function sourceHealthLabel(healthState) {
   return "Not configured";
 }
 
+function formatIpasenSyncCounts(lastSync) {
+  if (!lastSync) return "-";
+  const ignored = Number(lastSync.ignored || 0);
+  const merged = Number(lastSync.merged || 0);
+  const breakdown = Object.entries(lastSync.ignoredByTopic || {})
+    .filter(([, count]) => Number(count) > 0)
+    .sort((a, b) => Number(b[1]) - Number(a[1]) || a[0].localeCompare(b[0]))
+    .map(([topic, count]) => `${topic} ${count}`)
+    .join(", ");
+  const ignoredText = `${ignored} ${ignored === 1 ? "item" : "items"} ignored${
+    breakdown ? ` (${breakdown})` : ""
+  }`;
+  return `${ignoredText}, ${merged} merged`;
+}
+
+function parseIgnoreTopicsInput(raw) {
+  return String(raw || "")
+    .split(/[\r\n,]+/)
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
 function renderIpasen() {
   const health = state.ipasenHealth || state.status?.sources?.ipasen || { state: "needs_setup" };
   const pill = $("#ipasen-health-pill");
@@ -776,6 +814,12 @@ function renderIpasen() {
   $("#ipasen-last-sync").textContent = health.lastSuccessAt
     ? relativeTime(health.lastSuccessAt)
     : "-";
+
+  const topicsInput = $("#ipasen-ignore-topics");
+  const topicsSave = $("#ipasen-ignore-topics-save");
+  if (topicsInput && state.ipasenSettings && !topicsSave?.classList.contains("dirty")) {
+    topicsInput.value = (state.ipasenSettings.ignoreTopics || []).join("\n");
+  }
 
   const list = $("#ipasen-accounts-list");
   list.innerHTML = "";
@@ -844,7 +888,15 @@ function renderIpasen() {
                         />
                         <div>
                           <div class="row-title">${escapeHtml(child.fullname)}</div>
-                          <div class="row-meta">${child.centres.length} centre(s)</div>
+                          <div class="row-meta">${[
+                            `${child.centres.length} centre(s)`,
+                            (child.alsoTrackedBy || []).length > 0
+                              ? `Also tracked through ${child.alsoTrackedBy.join(", ")}`
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .map(escapeHtml)
+                            .join(" · ")}</div>
                         </div>
                       </div>
                       <div class="ipasen-display-name-group">
@@ -1085,6 +1137,7 @@ wireDirtyState(
   ],
   "#save-prompt-button",
 );
+wireDirtyState(["#ipasen-ignore-topics"], "#ipasen-ignore-topics-save");
 
 async function saveToggleSetting(
   inputSelector,
@@ -1189,10 +1242,31 @@ $("#save-llm-button").addEventListener("click", async () => {
   try {
     await saveSettingsPatch(modelSettingsPatch(), "#llm-test-result", "Model settings saved.");
     setSaveDirty("#save-llm-button", false);
+    renderSettings();
   } catch (err) {
     $("#llm-test-result").className = "form-result error-text";
     $("#llm-test-result").textContent =
       err instanceof Error ? err.message : String(err);
+  }
+});
+
+$("#clear-llm-key-button").addEventListener("click", async () => {
+  const button = $("#clear-llm-key-button");
+  const target = state.modelTab;
+  const keyName = modelSettingKeys[target].key;
+  button.disabled = true;
+  try {
+    if (state.modelDraft?.[target]) state.modelDraft[target].key = "";
+    await saveSettingsPatch(
+      { [keyName]: null },
+      "#llm-test-result",
+      `${modelTabLabels[target]} API key cleared.`,
+    );
+  } catch (err) {
+    $("#llm-test-result").className = "form-result error-text";
+    $("#llm-test-result").textContent =
+      err instanceof Error ? err.message : String(err);
+    showModelFields(state.modelTab);
   }
 });
 
@@ -1259,6 +1333,23 @@ $("#save-telegram-button").addEventListener("click", async () => {
     $("#telegram-test-result").className = "form-result error-text";
     $("#telegram-test-result").textContent =
       err instanceof Error ? err.message : String(err);
+  }
+});
+
+$("#clear-telegram-token-button").addEventListener("click", async () => {
+  const button = $("#clear-telegram-token-button");
+  button.disabled = true;
+  try {
+    await saveSettingsPatch(
+      { telegramBotToken: null },
+      "#telegram-test-result",
+      "Telegram bot token cleared.",
+    );
+  } catch (err) {
+    $("#telegram-test-result").className = "form-result error-text";
+    $("#telegram-test-result").textContent =
+      err instanceof Error ? err.message : String(err);
+    renderSettings();
   }
 });
 
@@ -1504,6 +1595,37 @@ $("#chats-list").addEventListener("click", async (event) => {
   }
 });
 
+$("#ipasen-ignore-topics-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $("#ipasen-ignore-topics-save");
+  const result = $("#ipasen-ignore-topics-result");
+  const ignoreTopics = parseIgnoreTopicsInput($("#ipasen-ignore-topics").value);
+
+  button.disabled = true;
+  result.className = "form-result";
+  result.textContent = "Saving...";
+
+  try {
+    const saved = await api("/api/sources/ipasen/settings", {
+      method: "PUT",
+      body: JSON.stringify({ ignoreTopics }),
+    });
+    state.ipasenSettings = saved;
+    setSaveDirty("#ipasen-ignore-topics-save", false);
+    $("#ipasen-ignore-topics").value = (saved.ignoreTopics || []).join("\n");
+    result.textContent =
+      saved.ignoreTopics.length > 0
+        ? `Saved ${saved.ignoreTopics.length} ignore topic(s).`
+        : "Saved (no topics ignored).";
+    await refreshAll();
+  } catch (err) {
+    result.className = "form-result error-text";
+    result.textContent = err instanceof Error ? err.message : String(err);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 $("#ipasen-add-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = $("#ipasen-add-submit");
@@ -1673,7 +1795,7 @@ $("#ipasen-accounts-list").addEventListener("click", async (event) => {
       );
       if (refreshedOut) {
         refreshedOut.className = "form-result";
-        refreshedOut.textContent = `Synced: ${res.collected || 0} new item(s) collected.`;
+        refreshedOut.textContent = `Synced: ${res.collected || 0} new item(s), ${formatIpasenSyncCounts(res)}.`;
       }
     } catch (err) {
       if (out) {

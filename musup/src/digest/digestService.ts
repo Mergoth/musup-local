@@ -3,8 +3,13 @@ import { appLogger } from "../appLogger.js";
 import { loadMessages, markProcessed, purgeOldMessages } from "./messageStore.js";
 import { buildPrompt } from "./promptBuilder.js";
 import { summarize as defaultSummarize } from "./llmClient.js";
-import { sendTelegramMessage, sendTelegramPhoto } from "./telegramClient.js";
 import {
+  sendTelegramDocument,
+  sendTelegramMessage,
+  sendTelegramPhoto,
+} from "./telegramClient.js";
+import {
+  sendWhatsappDocument,
   sendWhatsappImage,
   sendWhatsappText,
   telegramHtmlToWhatsappText,
@@ -18,7 +23,7 @@ import {
   type StructuredSummaryChat,
 } from "./structuredSummary.js";
 import { ensureMediaProcessed } from "../media/mediaWorker.js";
-import { deleteMediaFile, getMediaItems } from "../media/mediaStore.js";
+import { deleteMediaFile, getMediaItemsForMessages } from "../media/mediaStore.js";
 import { applyMediaText } from "../media/mediaText.js";
 import { purgeOldSummaries, recordSummary } from "./summaryStore.js";
 import { getSettings, purgeOldMessageAnchors, recordEvent } from "../db/database.js";
@@ -60,6 +65,7 @@ export function mergeDeterministicItems(
     actionItems: [...chat.actionItems],
     notes: [...chat.notes],
     pictures: [...chat.pictures],
+    ...(chat.documents ? { documents: [...chat.documents] } : {}),
   }));
 
   for (const item of deterministicItems) {
@@ -154,11 +160,14 @@ export async function runDigest(options: RunDigestOptions = {}): Promise<DigestR
       Math.floor(from.getTime() / 1000),
       Math.floor(now.getTime() / 1000) + 1,
     );
-    const whatsappMessageIds = loadedMessages
-      .filter((message) => (message.source ?? "whatsapp") === "whatsapp")
+    const mediaOwnerIds = loadedMessages
+      .filter((message) => !isDeterministicDigestItem(message))
       .map((message) => message.messageId);
-    await ensureMediaProcessed(whatsappMessageIds);
-    const messages = applyMediaText(loadedMessages, getMediaItems(whatsappMessageIds));
+    const initialMedia = getMediaItemsForMessages(mediaOwnerIds);
+    const mediaItemIds = [...initialMedia.values()].flat().map((item) => item.messageId);
+    await ensureMediaProcessed(mediaItemIds);
+    const resolvedMedia = getMediaItemsForMessages(mediaOwnerIds);
+    const messages = applyMediaText(loadedMessages, resolvedMedia);
 
     if (messages.length === 0) {
       appLogger.info("No new messages in window");
@@ -214,6 +223,8 @@ export async function runDigest(options: RunDigestOptions = {}): Promise<DigestR
           name: "telegram",
           sendText: (html) => sendTelegramMessage(html),
           sendPhoto: (photo, caption) => sendTelegramPhoto(photo, caption),
+          sendDocument: (document, fileName, mimeType, caption) =>
+            sendTelegramDocument(document, fileName, mimeType, caption),
         });
       } else {
         recordEvent("info", "telegram.skipped", "Telegram delivery skipped because it is disabled");
@@ -227,6 +238,9 @@ export async function runDigest(options: RunDigestOptions = {}): Promise<DigestR
           },
           sendPhoto: async (photo, caption) => {
             await sendWhatsappImage(jid, photo, caption);
+          },
+          sendDocument: async (document, fileName, mimeType, caption) => {
+            await sendWhatsappDocument(jid, document, fileName, mimeType, caption);
           },
         });
       } else {
@@ -259,17 +273,22 @@ export async function runDigest(options: RunDigestOptions = {}): Promise<DigestR
     markProcessed(processed.map((message) => message.messageId));
     for (const message of processed) {
       if (message.messageType === "imageMessage") deleteMediaFile(message.messageId);
+      for (const item of resolvedMedia.get(message.messageId) ?? []) {
+        deleteMediaFile(item.messageId);
+      }
     }
 
     appLogger.info("Digest complete", {
       messageCount: processed.length,
       failedChats: delivery.failedChatJids.size,
       pictures: delivery.sentPictures.length,
+      documents: delivery.sentDocuments.length,
     });
     recordEvent("info", "digest.complete", "Digest completed", {
       messageCount: processed.length,
       failedChats: delivery.failedChatJids.size,
       picturesSent: delivery.sentPictures.length,
+      documentsSent: delivery.sentDocuments.length,
       deliveredToTelegram: settings.telegramEnabled,
       deliveredToWhatsapp: settings.whatsappDeliveryEnabled,
     });
@@ -282,6 +301,7 @@ export async function runDigest(options: RunDigestOptions = {}): Promise<DigestR
       deliveredToTelegram: settings.telegramEnabled,
       deliveredToWhatsapp: settings.whatsappDeliveryEnabled,
       pictures: delivery.sentPictures,
+      ...(delivery.sentDocuments.length > 0 ? { documents: delivery.sentDocuments } : {}),
     };
     safeRecordSummary(result);
     markDigestFinished(result);

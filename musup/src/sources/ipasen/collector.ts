@@ -1,13 +1,15 @@
 import crypto from "crypto";
 import { appLogger } from "../../appLogger.js";
 import {
+  getSourceSeenEntry,
   getSourceSeenPayload,
   hasSourceSeen,
   markManySourceSeen,
   recordEvent,
 } from "../../db/database.js";
-import type { Source, SourceEmit, SourceHealth, SourceItem } from "../types.js";
+import type { Source, SourceEmit, SourceHealth, SourceItem, SourceSyncStats } from "../types.js";
 import {
+  IpasenAttachmentTooLargeError,
   IpasenAuthError,
   IpasenClient,
   IpasenTwoFactorRequiredError,
@@ -18,9 +20,22 @@ import {
   type IpasenActivityGrade,
   type IpasenTermGradePeriod,
 } from "./client.js";
+import { isMessageProcessed } from "../../digest/messageStore.js";
+import { canRetryAttachmentDownload, ingestAttachment } from "../../media/mediaIngest.js";
+import { getMediaItemsByParent, pinMediaOwners } from "../../media/mediaStore.js";
+import {
+  AttachmentTooLargeError,
+  MAX_PICTURE_BYTES,
+  attachmentMediaId,
+} from "../../media/mediaTypes.js";
+import { enqueueMedia } from "../../media/mediaWorker.js";
 import {
   getIpasenAccount,
+  getIpasenSettings,
+  getLastIpasenSyncStats,
   listIpasenAccounts,
+  resolveIpasenChildDisplay,
+  saveLastIpasenSyncStats,
   updateIpasenAccountState,
   type IpasenAccountConfig,
   type IpasenCentreConfig,
@@ -28,6 +43,15 @@ import {
   type PublicIpasenAccount,
 } from "./configStore.js";
 import { createFileSessionStore, readIpasenCredentials } from "./credentialsStore.js";
+import {
+  CONTENT_DEDUPE_WINDOW_MS,
+  filterAndDedupeEntries,
+  formatIpasenSyncCounts,
+  formatMessageText,
+  threadForCentre,
+  threadForMatches,
+  type IpasenCollectedEntry,
+} from "./itemFilter.js";
 
 const SOURCE_ID = "ipasen" as const;
 const FIRST_RUN_DAYS = 14;
@@ -66,19 +90,20 @@ function parseAuthorizationPeriodDate(period: string | undefined): Date | undefi
   return parseSpanishDate(matches[matches.length - 1]);
 }
 
-function threadForCentre(
-  child: IpasenChildConfig,
-  centre: IpasenCentreConfig,
-): { threadId: string; threadLabel: string } {
-  const hasMultipleCentres = child.centres.length > 1;
-  const suffix = hasMultipleCentres
-    ? centre.schoolName || centre.unit || centre.course
-    : centre.unit || centre.schoolName || centre.course;
-  const labelCore = suffix ? `${child.displayName} · ${suffix}` : child.displayName;
-  return {
-    threadId: `ipasen:enrollment:${centre.enrollment}`,
-    threadLabel: `${labelCore} (iPasen)`,
-  };
+function recordIpasenSyncRun(stats: SourceSyncStats, accountId?: string): void {
+  saveLastIpasenSyncStats(stats);
+  recordEvent(
+    "info",
+    "ipasen.sync",
+    `iPasen sync: ${stats.emitted} collected, ${formatIpasenSyncCounts(stats)}`,
+    {
+      ...(accountId ? { accountId } : {}),
+      emitted: stats.emitted,
+      ignored: stats.ignored,
+      ignoredByTopic: stats.ignoredByTopic,
+      merged: stats.merged,
+    },
+  );
 }
 
 function formatGradeValue(row: IpasenActivityGrade): string {
@@ -197,35 +222,87 @@ export async function connectIpasenAccount(
   }
 }
 
-export async function collectIpasenAccount(
-  account: IpasenAccountConfig,
-  options: { now?: Date; emit?: SourceEmit } = {},
-): Promise<SourceItem[]> {
-  if (!account.enabled) return [];
+async function downloadMessageAttachments(
+  client: IpasenClient,
+  item: Pick<SourceItem, "id" | "threadId" | "attachments">,
+): Promise<string[]> {
+  const attachments = item.attachments;
+  if (!attachments || attachments.length === 0) return [];
 
+  const readyMediaIds: string[] = [];
+  for (let i = 0; i < attachments.length; i += 1) {
+    const attachment = attachments[i]!;
+    if (!attachment.url) continue;
+    const mediaId = attachmentMediaId(item.id, i);
+    const ready = await ingestAttachment(
+      {
+        mediaId,
+        parentMessageId: item.id,
+        chatJid: item.threadId,
+        fileName: attachment.name,
+      },
+      async (maxBytes) => {
+        try {
+          return await client.downloadAttachment(attachment.url!, { maxBytes });
+        } catch (err) {
+          if (err instanceof IpasenAttachmentTooLargeError) {
+            throw new AttachmentTooLargeError(err.bytes, err.limit);
+          }
+          throw err;
+        }
+      },
+      { maxBytes: MAX_PICTURE_BYTES },
+    );
+    if (ready) readyMediaIds.push(mediaId);
+  }
+  return readyMediaIds;
+}
+
+export type CollectIpasenOptions = {
+  now?: Date;
+  emit?: SourceEmit;
+  onMediaReady?: (mediaId: string) => void;
+  recordRunSummary?: boolean;
+};
+
+export type CollectIpasenResult = {
+  items: SourceItem[];
+  stats: SourceSyncStats;
+};
+
+export async function collectIpasenAccountWithStats(
+  account: IpasenAccountConfig,
+  options: CollectIpasenOptions = {},
+): Promise<CollectIpasenResult | undefined> {
+  if (!account.enabled) return undefined;
+
+  // `child` is the display config (first enabled account tracking it) so labels match across accounts.
   const activeCentres: Array<{ child: IpasenChildConfig; centre: IpasenCentreConfig }> = [];
   const enrollmentNames = new Map<string, string>();
+  const allAccounts = listIpasenAccounts();
   for (const child of account.children) {
+    const displayChild = resolveIpasenChildDisplay(allAccounts, child);
     for (const centre of child.centres) {
-      enrollmentNames.set(centre.enrollment, child.displayName);
+      enrollmentNames.set(centre.enrollment, displayChild.displayName);
       if (child.enabled && centre.enabled) {
-        activeCentres.push({ child, centre });
+        activeCentres.push({ child: displayChild, centre });
       }
     }
   }
 
-  if (activeCentres.length === 0) return [];
+  if (activeCentres.length === 0) return undefined;
 
   const now = options.now ?? new Date();
+  const nowIso = now.toISOString();
   const today = utcDayStart(now);
   const cutoffDate = addUtcDays(today, -FIRST_RUN_DAYS);
   const baseTs = Math.floor(now.getTime() / 1000);
   let seq = 0;
   const nextTs = () => baseTs + Math.floor(seq++ / 1000);
 
-  const client = clientFactory(account.id);
-  const items: SourceItem[] = [];
-  const pendingSeen: Array<{ itemId: string; payload?: string }> = [];
+  const entries: IpasenCollectedEntry[] = [];
+  const retryAttachmentItems: Array<Pick<SourceItem, "id" | "threadId" | "attachments">> = [];
+  const pendingSeen: Array<{ itemId: string; payload?: string; seenAt?: string }> = [];
   const pendingSeenKeys = new Set<string>();
   const pendingPayloads = new Map<string, string>();
 
@@ -236,19 +313,31 @@ export async function collectIpasenAccount(
   const queueSeen = (itemId: string, payload?: string): void => {
     pendingSeenKeys.add(itemId);
     if (payload !== undefined) pendingPayloads.set(itemId, payload);
-    pendingSeen.push({ itemId, payload });
+    pendingSeen.push({ itemId, payload, seenAt: nowIso });
+  };
+  const isContentKeyRecent = (contentKey: string): boolean => {
+    const entry = getSourceSeenEntry(SOURCE_ID, contentKey);
+    if (!entry) return false;
+    const seenMs = Date.parse(entry.seenAt);
+    return Number.isFinite(seenMs) && now.getTime() - seenMs <= CONTENT_DEDUPE_WINDOW_MS;
   };
 
-  const schoolThreadId = `ipasen:account:${account.id}:school`;
-  const schoolThreadLabel = `School · ${account.label} (iPasen)`;
-  const accountBaselineKey = `${account.id}:baseline:account`;
+  // Seen keys: school content is keyed by its own id (shared across accounts);
+  // signatures and the account baseline are per guardian account.
+  const accountKey = `account:${account.id}`;
+  const schoolThreadId = "ipasen:school";
+  const schoolThreadLabel = "School (iPasen)";
+  const signatureThreadId = `ipasen:account:${account.id}:school`;
+  const signatureThreadLabel = `School · ${account.label} (iPasen)`;
+  const accountBaselineKey = `${accountKey}:baseline`;
   const isAccountFirstRun = !isSeen(accountBaselineKey);
 
   try {
+    const client = clientFactory(account.id);
     // 1. Home screen: notices + signature inbox counter
     const home = await client.getHome();
     for (const notice of home.processes) {
-      const seenKey = `${account.id}:notice:${notice.id}`;
+      const seenKey = `notice:${notice.id}`;
       if (isSeen(seenKey)) continue;
       queueSeen(seenKey);
 
@@ -259,16 +348,25 @@ export async function collectIpasenAccount(
       }
 
       const textParts = [notice.title, notice.message, notice.text].filter(Boolean);
-      items.push({
-        source: SOURCE_ID,
-        id: `ipasen:${seenKey}`,
-        threadId: schoolThreadId,
-        threadLabel: schoolThreadLabel,
-        timestamp: nextTs(),
-        sender: "iPasen",
-        kind: "notice",
-        text: textParts.join("\n"),
-        facts: { noticeId: notice.id, title: notice.title },
+      entries.push({
+        kind: "candidate",
+        candidate: {
+          item: {
+            source: SOURCE_ID,
+            id: `ipasen:${seenKey}`,
+            threadId: schoolThreadId,
+            threadLabel: schoolThreadLabel,
+            timestamp: nextTs(),
+            sender: "iPasen",
+            kind: "notice",
+            text: textParts.join("\n"),
+            facts: { noticeId: notice.id, title: notice.title },
+          },
+          title: notice.title,
+          bodyText: notice.text || notice.message || "",
+          date: notice.date ?? notice.endDate,
+          centres: [],
+        },
       });
     }
 
@@ -277,7 +375,7 @@ export async function collectIpasenAccount(
       try {
         const docs = await client.getPendingSignatures();
         for (const doc of docs) {
-          const seenKey = `${account.id}:sign:${doc.id}`;
+          const seenKey = `${accountKey}:sign:${doc.id}`;
           if (isSeen(seenKey)) continue;
           queueSeen(seenKey);
 
@@ -286,19 +384,22 @@ export async function collectIpasenAccount(
             continue;
           }
 
-          items.push({
-            source: SOURCE_ID,
-            id: `ipasen:${seenKey}`,
-            threadId: schoolThreadId,
-            threadLabel: schoolThreadLabel,
-            timestamp: nextTs(),
-            sender: doc.sentBy || "School",
-            kind: "signature",
-            text: `✍️ Document to sign (iPasen): "${doc.document}"${doc.sentBy ? ` from ${doc.sentBy}` : ""}`,
-            facts: {
-              signatureId: doc.id,
-              document: doc.document,
-              ...(doc.sentBy ? { sentBy: doc.sentBy } : {}),
+          entries.push({
+            kind: "structured",
+            item: {
+              source: SOURCE_ID,
+              id: `ipasen:${seenKey}`,
+              threadId: signatureThreadId,
+              threadLabel: signatureThreadLabel,
+              timestamp: nextTs(),
+              sender: doc.sentBy || "School",
+              kind: "signature",
+              text: `✍️ Document to sign (iPasen): "${doc.document}"${doc.sentBy ? ` from ${doc.sentBy}` : ""}`,
+              facts: {
+                signatureId: doc.id,
+                document: doc.document,
+                ...(doc.sentBy ? { sentBy: doc.sentBy } : {}),
+              },
             },
           });
         }
@@ -307,19 +408,22 @@ export async function collectIpasenAccount(
           accountId: account.id,
           error: formatErrorForEvent(account.id, sigErr),
         });
-        const fallbackKey = `${account.id}:signatures:${formatIsoDate(today)}:${home.pendingSignaturesCount}`;
+        const fallbackKey = `${accountKey}:signatures:${formatIsoDate(today)}:${home.pendingSignaturesCount}`;
         if (!isSeen(fallbackKey)) {
           queueSeen(fallbackKey);
-          items.push({
-            source: SOURCE_ID,
-            id: `ipasen:${fallbackKey}`,
-            threadId: schoolThreadId,
-            threadLabel: schoolThreadLabel,
-            timestamp: nextTs(),
-            sender: "iPasen",
-            kind: "signature",
-            text: `✍️ ${home.pendingSignaturesCount} document(s) pending signature in iPasen (inbox unavailable; check the app)`,
-            facts: { pendingCount: home.pendingSignaturesCount, fallback: true },
+          entries.push({
+            kind: "structured",
+            item: {
+              source: SOURCE_ID,
+              id: `ipasen:${fallbackKey}`,
+              threadId: signatureThreadId,
+              threadLabel: signatureThreadLabel,
+              timestamp: nextTs(),
+              sender: "iPasen",
+              kind: "signature",
+              text: `✍️ ${home.pendingSignaturesCount} document(s) pending signature in iPasen (inbox unavailable; check the app)`,
+              facts: { pendingCount: home.pendingSignaturesCount, fallback: true },
+            },
           });
         }
       }
@@ -351,8 +455,32 @@ export async function collectIpasenAccount(
       );
       if (matching.length === 0) continue;
 
-      const seenKey = `${account.id}:msg:${msg.id}`;
-      if (isSeen(seenKey)) continue;
+      const seenKey = `msg:${msg.id}`;
+      const messageId = `ipasen:${seenKey}`;
+      if (isSeen(seenKey)) {
+        if (!isMessageProcessed(messageId)) {
+          const existingMedia = getMediaItemsByParent(messageId);
+          if (existingMedia.some((m) => canRetryAttachmentDownload(m))) {
+            try {
+              const full = await client.readMessage(msg.id, enrollmentNames);
+              if (full.attachments.length > 0) {
+                retryAttachmentItems.push({
+                  id: messageId,
+                  threadId: existingMedia[0]!.chatJid,
+                  attachments: full.attachments,
+                });
+              }
+            } catch (attErr) {
+              appLogger.warn("iPasen attachment retry lookup failed", {
+                accountId: account.id,
+                messageId,
+                error: formatErrorForEvent(account.id, attErr),
+              });
+            }
+          }
+        }
+        continue;
+      }
 
       let fullText = msg.text;
       let attachments: { name: string; url?: string }[] = [];
@@ -366,49 +494,38 @@ export async function collectIpasenAccount(
         }
       }
 
-      const attachmentLine =
-        attachments.length > 0
-          ? `\n📎 ${attachments.map((a) => a.name).join(", ")}`
-          : msg.hasAttachments
-            ? "\n📎 (has attachments)"
-            : "";
-
-      let threadId: string;
-      let threadLabel: string;
-      if (matching.length === 1) {
-        ({ threadId, threadLabel } = threadForCentre(matching[0]!.child, matching[0]!.centre));
-      } else {
-        const uniqueChildren = [
-          ...new Map(matching.map((m) => [m.child.key, m.child])).values(),
-        ];
-        if (uniqueChildren.length === 1) {
-          const onlyChild = uniqueChildren[0]!;
-          threadId = `ipasen:child:${onlyChild.key}`;
-          threadLabel = `${onlyChild.displayName} (iPasen)`;
-        } else {
-          const childKeys = uniqueChildren.map((c) => c.key).sort().join("+");
-          threadId = `ipasen:shared:${account.id}:${childKeys}`;
-          threadLabel = `${uniqueChildren.map((c) => c.displayName).join(" & ")} (iPasen)`;
-        }
-      }
+      const { threadId, threadLabel } = threadForMatches(matching);
 
       queueSeen(seenKey);
       const header = [msg.date ? `[${msg.date}]` : "", msg.subject].filter(Boolean).join(" ");
-      items.push({
-        source: SOURCE_ID,
-        id: `ipasen:${seenKey}`,
-        threadId,
-        threadLabel,
-        timestamp: nextTs(),
-        sender: msg.from || "School",
-        kind: "message",
-        text: `${header ? `${header}\n` : ""}${fullText}${attachmentLine}`.trim(),
-        attachments: attachments.length > 0 ? attachments : undefined,
-        facts: {
-          messageId: msg.id,
-          ...(msg.date ? { date: msg.date } : {}),
-          ...(msg.subject ? { subject: msg.subject } : {}),
-          enrollments: msg.enrollments.filter((e) => activeEnrollments.has(e)).join(","),
+      const baseText = `${header ? `${header}\n` : ""}${fullText}`.trim();
+      entries.push({
+        kind: "candidate",
+        candidate: {
+          item: {
+            source: SOURCE_ID,
+            id: `ipasen:${seenKey}`,
+            threadId,
+            threadLabel,
+            timestamp: nextTs(),
+            sender: msg.from || "School",
+            kind: "message",
+            text: formatMessageText(baseText, attachments, msg.hasAttachments),
+            attachments: attachments.length > 0 ? attachments : undefined,
+            facts: {
+              messageId: msg.id,
+              ...(msg.date ? { date: msg.date } : {}),
+              ...(msg.subject ? { subject: msg.subject } : {}),
+              enrollments: msg.enrollments.filter((e) => activeEnrollments.has(e)).join(","),
+            },
+          },
+          subject: msg.subject,
+          title: msg.subject,
+          bodyText: fullText,
+          date: msg.date,
+          baseText,
+          hasAttachmentsFlag: msg.hasAttachments,
+          centres: matching,
         },
       });
     }
@@ -416,7 +533,8 @@ export async function collectIpasenAccount(
     // 4. Per active centre: grades, new exams/activities, term grades, absences, authorizations
     for (const { child, centre } of activeCentres) {
       const { threadId, threadLabel } = threadForCentre(child, centre);
-      const baselineKey = `${account.id}:baseline:${centre.enrollment}`;
+      const enrollmentKey = `enrollment:${centre.enrollment}`;
+      const baselineKey = `${enrollmentKey}:baseline`;
       const isFirstRun = !isSeen(baselineKey);
 
       // 4a. Activity grades & ungraded exams/activities
@@ -428,14 +546,14 @@ export async function collectIpasenAccount(
         const rowDate = parseSpanishDate(row.date);
 
         if (isGraded) {
-          const entityKey = `${account.id}:grade_entity:${sha1Short([
+          const entityKey = `${enrollmentKey}:grade_entity:${sha1Short([
             centre.enrollment,
             row.period,
             row.subject,
             row.activity,
             row.date ?? "",
           ])}`;
-          const stateKey = `${account.id}:grade:${sha1Short([
+          const stateKey = `${enrollmentKey}:grade:${sha1Short([
             centre.enrollment,
             row.period,
             row.subject,
@@ -460,27 +578,30 @@ export async function collectIpasenAccount(
             ? `📊 ${row.subject} — ${row.activity}: changed ${prevVal} → ${currentVal}${row.date ? ` (${row.date})` : ""}`
             : `📊 ${row.subject} — ${row.activity}: ${currentVal}${row.date ? ` (${row.date})` : ""}${row.comment ? ` — ${row.comment}` : ""}`;
 
-          items.push({
-            source: SOURCE_ID,
-            id: `ipasen:${stateKey}`,
-            threadId,
-            threadLabel,
-            timestamp: nextTs(),
-            sender: row.teacher,
-            kind: "grade",
-            text,
-            facts: {
-              enrollment: centre.enrollment,
-              period: row.period,
-              subject: row.subject,
-              activity: row.activity,
-              grade: currentVal,
-              ...(changed && prevVal ? { previousGrade: prevVal } : {}),
-              ...(row.date ? { date: row.date } : {}),
+          entries.push({
+            kind: "structured",
+            item: {
+              source: SOURCE_ID,
+              id: `ipasen:${stateKey}`,
+              threadId,
+              threadLabel,
+              timestamp: nextTs(),
+              sender: row.teacher,
+              kind: "grade",
+              text,
+              facts: {
+                enrollment: centre.enrollment,
+                period: row.period,
+                subject: row.subject,
+                activity: row.activity,
+                grade: currentVal,
+                ...(changed && prevVal ? { previousGrade: prevVal } : {}),
+                ...(row.date ? { date: row.date } : {}),
+              },
             },
           });
         } else {
-          const actKey = `${account.id}:activity:${sha1Short([
+          const actKey = `${enrollmentKey}:activity:${sha1Short([
             centre.enrollment,
             row.period,
             row.subject,
@@ -495,21 +616,24 @@ export async function collectIpasenAccount(
           }
 
           const label = row.type || "Assessed activity";
-          items.push({
-            source: SOURCE_ID,
-            id: `ipasen:${actKey}`,
-            threadId,
-            threadLabel,
-            timestamp: nextTs(),
-            sender: row.teacher,
-            kind: "activity",
-            text: `📝 ${label} ${row.subject}: ${row.activity}${row.date ? ` on ${row.date}` : ""}${row.teacher ? ` (${row.teacher})` : ""}`,
-            facts: {
-              enrollment: centre.enrollment,
-              period: row.period,
-              subject: row.subject,
-              activity: row.activity,
-              ...(row.date ? { date: row.date } : {}),
+          entries.push({
+            kind: "structured",
+            item: {
+              source: SOURCE_ID,
+              id: `ipasen:${actKey}`,
+              threadId,
+              threadLabel,
+              timestamp: nextTs(),
+              sender: row.teacher,
+              kind: "activity",
+              text: `📝 ${label} ${row.subject}: ${row.activity}${row.date ? ` on ${row.date}` : ""}${row.teacher ? ` (${row.teacher})` : ""}`,
+              facts: {
+                enrollment: centre.enrollment,
+                period: row.period,
+                subject: row.subject,
+                activity: row.activity,
+                ...(row.date ? { date: row.date } : {}),
+              },
             },
           });
         }
@@ -519,11 +643,11 @@ export async function collectIpasenAccount(
       const termPeriods = await client.getTermGrades(centre.enrollment);
       for (const period of termPeriods) {
         if (period.grades.length === 0) continue;
-        const termEntityKey = `${account.id}:term_entity:${sha1Short([
+        const termEntityKey = `${enrollmentKey}:term_entity:${sha1Short([
           centre.enrollment,
           period.term,
         ])}`;
-        const termStateKey = `${account.id}:term_grade:${sha1Short([
+        const termStateKey = `${enrollmentKey}:term_grade:${sha1Short([
           centre.enrollment,
           period.term,
           period.grades,
@@ -554,26 +678,30 @@ export async function collectIpasenAccount(
           continue;
         }
 
-        items.push({
-          source: SOURCE_ID,
-          id: `ipasen:${termStateKey}`,
-          threadId,
-          threadLabel,
-          timestamp: nextTs(),
-          kind: "term_grade",
-          text: formatTermGradesDiff(period, previousMap),
-          facts: {
-            enrollment: centre.enrollment,
-            term: period.term,
-            count: period.grades.length,
+        entries.push({
+          kind: "structured",
+          item: {
+            source: SOURCE_ID,
+            id: `ipasen:${termStateKey}`,
+            threadId,
+            threadLabel,
+            timestamp: nextTs(),
+            kind: "term_grade",
+            text: formatTermGradesDiff(period, previousMap),
+            facts: {
+              enrollment: centre.enrollment,
+              term: period.term,
+              count: period.grades.length,
+            },
           },
         });
       }
 
-      // 4c. Absences
+      // 4c. Absences & late arrivals
       const absences = await client.getAbsences(centre.enrollment);
       for (const abs of absences) {
-        const absKey = `${account.id}:absence:${centre.enrollment}:${abs.code}:${abs.justified ? "J" : "U"}`;
+        const absState = abs.late ? "R" : abs.justified ? "J" : "U";
+        const absKey = `${enrollmentKey}:absence:${abs.code}:${absState}`;
         if (isSeen(absKey)) continue;
         queueSeen(absKey);
 
@@ -582,23 +710,32 @@ export async function collectIpasenAccount(
           continue;
         }
 
+        const details = `${abs.date}${abs.section ? ` ${abs.section}` : ""}${abs.subject ? ` · ${abs.subject}` : ""}`;
         const statusText = abs.justified
           ? `justified${abs.motive ? ` (${abs.motive})` : ""}`
           : "not justified";
-        items.push({
-          source: SOURCE_ID,
-          id: `ipasen:${absKey}`,
-          threadId,
-          threadLabel,
-          timestamp: nextTs(),
-          kind: "absence",
-          text: `🚫 Absence ${abs.date}${abs.section ? ` ${abs.section}` : ""}${abs.subject ? ` · ${abs.subject}` : ""} — ${statusText}`,
-          facts: {
-            enrollment: centre.enrollment,
-            code: abs.code,
-            date: abs.date,
-            justified: abs.justified,
-            ...(abs.subject ? { subject: abs.subject } : {}),
+        const text = abs.late
+          ? `⏰ Late arrival ${details}${abs.motive ? ` (${abs.motive})` : ""}`
+          : `🚫 Absence ${details} — ${statusText}`;
+        entries.push({
+          kind: "structured",
+          item: {
+            source: SOURCE_ID,
+            id: `ipasen:${absKey}`,
+            threadId,
+            threadLabel,
+            timestamp: nextTs(),
+            kind: "absence",
+            text,
+            facts: {
+              enrollment: centre.enrollment,
+              code: abs.code,
+              date: abs.date,
+              type: abs.type,
+              justified: abs.justified,
+              late: abs.late,
+              ...(abs.subject ? { subject: abs.subject } : {}),
+            },
           },
         });
       }
@@ -607,7 +744,7 @@ export async function collectIpasenAccount(
       const authorizations = await client.getAuthorizations(centre.enrollment);
       for (const auth of authorizations) {
         if (auth.signed) continue;
-        const authKey = `${account.id}:auth:${centre.enrollment}:${auth.id}`;
+        const authKey = `${enrollmentKey}:auth:${auth.id}`;
         if (isSeen(authKey)) continue;
         queueSeen(authKey);
 
@@ -616,19 +753,28 @@ export async function collectIpasenAccount(
           continue;
         }
 
-        items.push({
-          source: SOURCE_ID,
-          id: `ipasen:${authKey}`,
-          threadId,
-          threadLabel,
-          timestamp: nextTs(),
-          kind: "authorization",
-          text: `📋 Authorization pending (iPasen): "${auth.activity}"${auth.period ? ` — ${auth.period}` : ""}${auth.hasCost ? " (has cost)" : ""}`,
-          facts: {
-            enrollment: centre.enrollment,
-            authorizationId: auth.id,
-            activity: auth.activity,
-            hasCost: auth.hasCost,
+        entries.push({
+          kind: "candidate",
+          candidate: {
+            item: {
+              source: SOURCE_ID,
+              id: `ipasen:${authKey}`,
+              threadId,
+              threadLabel,
+              timestamp: nextTs(),
+              kind: "authorization",
+              text: `📋 Authorization pending (iPasen): "${auth.activity}"${auth.period ? ` — ${auth.period}` : ""}${auth.hasCost ? " (has cost)" : ""}`,
+              facts: {
+                enrollment: centre.enrollment,
+                authorizationId: auth.id,
+                activity: auth.activity,
+                hasCost: auth.hasCost,
+              },
+            },
+            title: auth.activity,
+            bodyText: "",
+            date: auth.period,
+            centres: [{ child, centre }],
           },
         });
       }
@@ -639,18 +785,30 @@ export async function collectIpasenAccount(
     }
 
     // 5. Agenda events (next 14 days)
+    const activeCentreByEnrollment = new Map(
+      activeCentres.map((ac) => [ac.centre.enrollment, ac]),
+    );
     try {
       const agendaEvents = await client.getAgenda(
         formatIsoDate(today),
         formatIsoDate(addUtcDays(today, AGENDA_DAYS_AHEAD)),
       );
       for (const ev of agendaEvents) {
-        const evKey = `${account.id}:event:${sha1Short([
+        const matchedCentre = ev.enrollment
+          ? activeCentreByEnrollment.get(ev.enrollment)
+          : undefined;
+        const { threadId, threadLabel } = matchedCentre
+          ? threadForCentre(matchedCentre.child, matchedCentre.centre)
+          : { threadId: schoolThreadId, threadLabel: schoolThreadLabel };
+        const evHash = sha1Short([
           ev.initDate,
           ev.endDate ?? "",
           ev.initHour ?? "",
           ev.title,
-        ])}`;
+        ]);
+        const evKey = matchedCentre
+          ? `enrollment:${matchedCentre.centre.enrollment}:event:${evHash}`
+          : `event:${evHash}`;
         if (isSeen(evKey)) continue;
         queueSeen(evKey);
 
@@ -659,18 +817,28 @@ export async function collectIpasenAccount(
         const hours = ev.initHour
           ? ` ${ev.initHour}${ev.endHour ? `–${ev.endHour}` : ""}`
           : "";
-        items.push({
-          source: SOURCE_ID,
-          id: `ipasen:${evKey}`,
-          threadId: schoolThreadId,
-          threadLabel: schoolThreadLabel,
-          timestamp: nextTs(),
-          kind: "event",
-          text: `📅 ${dateRange}${hours}: ${ev.title}${ev.category ? ` (${ev.category})` : ""}`,
-          facts: {
-            date: ev.initDate,
+        entries.push({
+          kind: "candidate",
+          candidate: {
+            item: {
+              source: SOURCE_ID,
+              id: `ipasen:${evKey}`,
+              threadId,
+              threadLabel,
+              timestamp: nextTs(),
+              kind: "event",
+              text: `📅 ${dateRange}${hours}: ${ev.title}${ev.category ? ` (${ev.category})` : ""}`,
+              facts: {
+                ...(matchedCentre ? { enrollment: matchedCentre.centre.enrollment } : {}),
+                date: ev.initDate,
+                title: ev.title,
+                ...(ev.category ? { category: ev.category } : {}),
+              },
+            },
             title: ev.title,
-            ...(ev.category ? { category: ev.category } : {}),
+            bodyText: "",
+            date: ev.initDate,
+            centres: matchedCentre ? [matchedCentre] : [],
           },
         });
       }
@@ -685,19 +853,64 @@ export async function collectIpasenAccount(
       queueSeen(accountBaselineKey);
     }
 
-    // Emit and persist items first; only mark seen keys once storage has succeeded.
-    if (options.emit && items.length > 0) {
-      options.emit(items);
+    const { ignoreTopics } = getIpasenSettings();
+    const filtered = filterAndDedupeEntries(entries, {
+      ignoreTopics,
+      isContentKeyRecent,
+    });
+    const items = filtered.items;
+    for (const contentKey of filtered.newContentKeys) {
+      queueSeen(contentKey);
     }
-    markManySourceSeen(SOURCE_ID, pendingSeen);
+
+    // Download new message attachments before emitting so a digest running in between
+    // cannot send a message before its attachments are settled.
+    const messageItemsWithAttachments = items.filter(
+      (item) => item.kind === "message" && item.attachments && item.attachments.length > 0,
+    );
+    const readyMediaIds: string[] = [];
+    const releasePinnedOwners = pinMediaOwners(messageItemsWithAttachments.map((item) => item.id));
+    try {
+      for (const item of messageItemsWithAttachments) {
+        readyMediaIds.push(...(await downloadMessageAttachments(client, item)));
+      }
+
+      // Emit and persist items first; only mark seen keys once storage has succeeded.
+      if (options.emit && items.length > 0) {
+        options.emit(items);
+      }
+      markManySourceSeen(SOURCE_ID, pendingSeen);
+    } finally {
+      releasePinnedOwners();
+    }
+
+    // Retry failed or stuck attachments for already-seen, not-yet-digested messages.
+    for (const retryItem of retryAttachmentItems) {
+      readyMediaIds.push(...(await downloadMessageAttachments(client, retryItem)));
+    }
+
+    if (options.onMediaReady) {
+      for (const mediaId of readyMediaIds) options.onMediaReady(mediaId);
+    }
 
     updateIpasenAccountState(account.id, {
       status: "ok",
       statusDetail: "Connected",
       pendingTwoFactorSentTo: undefined,
-      lastSyncAt: now.toISOString(),
+      lastSyncAt: nowIso,
     });
-    return items;
+
+    const stats: SourceSyncStats = {
+      at: nowIso,
+      emitted: items.length,
+      ignored: filtered.ignored,
+      ignoredByTopic: filtered.ignoredByTopic,
+      merged: filtered.merged,
+    };
+    if (options.recordRunSummary !== false) {
+      recordIpasenSyncRun(stats, account.id);
+    }
+    return { items, stats };
   } catch (err) {
     const message = formatErrorForEvent(account.id, err);
     const isNeedsLogin =
@@ -714,14 +927,24 @@ export async function collectIpasenAccount(
       status: isNeedsLogin ? "needs_login" : "error",
       error: message,
     });
-    return [];
+    return undefined;
   }
 }
 
+export async function collectIpasenAccount(
+  account: IpasenAccountConfig,
+  options: CollectIpasenOptions = {},
+): Promise<SourceItem[]> {
+  const result = await collectIpasenAccountWithStats(account, options);
+  return result?.items ?? [];
+}
+
 export function getIpasenSourceHealth(): SourceHealth {
+  const lastSync = getLastIpasenSyncStats();
+  const extra = lastSync ? { lastSync } : {};
   const accounts = listIpasenAccounts().filter((a) => a.enabled);
   if (accounts.length === 0) {
-    return { state: "needs_setup", detail: "No enabled iPasen accounts" };
+    return { state: "needs_setup", detail: "No enabled iPasen accounts", ...extra };
   }
 
   const needsLogin = accounts.find((a) => a.status === "needs_login");
@@ -729,6 +952,7 @@ export function getIpasenSourceHealth(): SourceHealth {
     return {
       state: "needs_login",
       detail: `${needsLogin.label}: ${needsLogin.statusDetail || "Login or 2FA required"}`,
+      ...extra,
     };
   }
 
@@ -737,12 +961,13 @@ export function getIpasenSourceHealth(): SourceHealth {
     return {
       state: "error",
       detail: `${errored.label}: ${errored.statusDetail || "Error"}`,
+      ...extra,
     };
   }
 
   const needsSetup = accounts.find((a) => a.status === "needs_setup");
   if (needsSetup) {
-    return { state: "needs_setup", detail: `${needsSetup.label}: Not configured` };
+    return { state: "needs_setup", detail: `${needsSetup.label}: Not configured`, ...extra };
   }
 
   const lastSuccessAt = accounts
@@ -755,6 +980,7 @@ export function getIpasenSourceHealth(): SourceHealth {
     state: "ok",
     detail: `${accounts.length} account(s) connected`,
     lastSuccessAt,
+    ...extra,
   };
 }
 
@@ -765,8 +991,36 @@ export const ipasenSource: Source = {
   },
   async collect(emit) {
     const accounts = listIpasenAccounts().filter((a) => a.enabled);
+    if (accounts.length === 0) return;
+
+    let anyRan = false;
+    const total: SourceSyncStats = {
+      at: new Date().toISOString(),
+      emitted: 0,
+      ignored: 0,
+      ignoredByTopic: {},
+      merged: 0,
+    };
+
     for (const account of accounts) {
-      await collectIpasenAccount(account, { emit });
+      const result = await collectIpasenAccountWithStats(account, {
+        emit,
+        onMediaReady: enqueueMedia,
+        recordRunSummary: false,
+      });
+      if (!result) continue;
+      anyRan = true;
+      total.at = result.stats.at;
+      total.emitted += result.stats.emitted;
+      total.ignored += result.stats.ignored;
+      total.merged += result.stats.merged;
+      for (const [topic, count] of Object.entries(result.stats.ignoredByTopic)) {
+        total.ignoredByTopic[topic] = (total.ignoredByTopic[topic] ?? 0) + count;
+      }
+    }
+
+    if (anyRan) {
+      recordIpasenSyncRun(total);
     }
   },
   health: getIpasenSourceHealth,

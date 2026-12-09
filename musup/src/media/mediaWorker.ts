@@ -11,16 +11,25 @@ import {
   purgeOrphanMediaFiles,
   updateMediaItem,
 } from "./mediaStore.js";
-import type { MediaItem, MediaKind } from "./mediaTypes.js";
+import { isPdfMedia, type MediaItem, type MediaKind } from "./mediaTypes.js";
+import { extractPdfFirstPageImage, extractPdfText } from "./pdf.js";
 import { withTimeout } from "./timeout.js";
 
 export type WorkerDeps = {
   describeImage: typeof describeImage;
   transcribeAudio: typeof transcribeAudio;
   transcodeToMp3: typeof transcodeToMp3;
+  extractPdfText?: typeof extractPdfText;
+  extractPdfFirstPageImage?: typeof extractPdfFirstPageImage;
 };
 
-const defaultDeps: WorkerDeps = { describeImage, transcribeAudio, transcodeToMp3 };
+const defaultDeps: WorkerDeps = {
+  describeImage,
+  transcribeAudio,
+  transcodeToMp3,
+  extractPdfText,
+  extractPdfFirstPageImage,
+};
 const BACKGROUND_TIMEOUT_MS = 120_000;
 const MAX_ATTEMPTS = 2;
 const DIGEST_BUDGET_MS = 120_000;
@@ -39,17 +48,104 @@ async function runModel(item: MediaItem, filePath: string, deps: WorkerDeps, tim
   return deps.transcribeAudio(mp3, getModelConfig(settings, "transcription"), { timeoutMs });
 }
 
+function recordNotConfiguredOnce(kind: MediaKind, target: "vision" | "transcription"): void {
+  if (notConfiguredReported.has(kind)) return;
+  notConfiguredReported.add(kind);
+  recordEvent("info", "media.not_configured", `Skipping ${kind} media: ${target} model is not configured`);
+}
+
+function recordProcessFailure(item: MediaItem, err: unknown): void {
+  const error = err instanceof Error ? err : new Error(String(err));
+  updateMediaItem(item.messageId, {
+    status: "failed",
+    error: error.message,
+    attempts: item.attempts + 1,
+  });
+  appLogger.warn("Media processing failed", {
+    messageId: item.messageId,
+    kind: item.kind,
+    error: error.message,
+  });
+  recordEvent("warn", "media.process_failed", "Failed to process media", {
+    messageId: item.messageId,
+    kind: item.kind,
+    attempts: item.attempts + 1,
+    error: error.message,
+  });
+}
+
+async function processDocument(
+  item: MediaItem,
+  deps: WorkerDeps,
+  timeoutMs: number,
+): Promise<MediaItem | undefined> {
+  if (!isPdfMedia(item)) {
+    deleteMediaFile(item.messageId);
+    updateMediaItem(item.messageId, { status: "done", resultText: null, error: null });
+    return getMediaItem(item.messageId);
+  }
+
+  if (!item.filePath || !fs.existsSync(item.filePath)) {
+    updateMediaItem(item.messageId, { status: "unavailable", filePath: null });
+    return getMediaItem(item.messageId);
+  }
+
+  try {
+    const data = fs.readFileSync(item.filePath);
+    const readPdfText = deps.extractPdfText ?? extractPdfText;
+    const excerpt = (await withTimeout(readPdfText(data), timeoutMs)).trim();
+    if (excerpt) {
+      updateMediaItem(item.messageId, { status: "done", resultText: excerpt, error: null });
+      appLogger.info("Media processed", {
+        messageId: item.messageId,
+        kind: item.kind,
+        length: excerpt.length,
+      });
+      return getMediaItem(item.messageId);
+    }
+
+    const visionCfg = getModelConfig(getSettings(), "vision");
+    if (!isModelConfigured(visionCfg)) {
+      updateMediaItem(item.messageId, { status: "not_configured" });
+      recordNotConfiguredOnce(item.kind, "vision");
+      return getMediaItem(item.messageId);
+    }
+
+    const readPdfImage = deps.extractPdfFirstPageImage ?? extractPdfFirstPageImage;
+    const page1Png = await withTimeout(readPdfImage(data), timeoutMs);
+    if (!page1Png) {
+      updateMediaItem(item.messageId, { status: "done", resultText: null, error: null });
+      return getMediaItem(item.messageId);
+    }
+
+    const description = await withTimeout(
+      deps.describeImage(page1Png, "image/png", visionCfg, { timeoutMs }),
+      timeoutMs,
+    );
+    updateMediaItem(item.messageId, { status: "done", resultText: description, error: null });
+    appLogger.info("Media processed", {
+      messageId: item.messageId,
+      kind: item.kind,
+      length: description.length,
+    });
+  } catch (err) {
+    recordProcessFailure(item, err);
+  }
+  return getMediaItem(item.messageId);
+}
+
 async function processNow(messageId: string, deps: WorkerDeps, timeoutMs: number): Promise<MediaItem | undefined> {
   const item = getMediaItem(messageId);
   if (!item || !["pending", "failed", "not_configured"].includes(item.status)) return item;
 
+  if (item.kind === "document") {
+    return processDocument(item, deps, timeoutMs);
+  }
+
   const target = item.kind === "picture" ? "vision" : "transcription";
   if (!isModelConfigured(getModelConfig(getSettings(), target))) {
     updateMediaItem(messageId, { status: "not_configured" });
-    if (!notConfiguredReported.has(item.kind)) {
-      notConfiguredReported.add(item.kind);
-      recordEvent("info", "media.not_configured", `Skipping ${item.kind} media: ${target} model is not configured`);
-    }
+    recordNotConfiguredOnce(item.kind, target);
     return getMediaItem(messageId);
   }
 
@@ -64,15 +160,7 @@ async function processNow(messageId: string, deps: WorkerDeps, timeoutMs: number
     if (item.kind === "voice") deleteMediaFile(messageId);
     appLogger.info("Media processed", { messageId, kind: item.kind, length: text.length });
   } catch (err) {
-    const error = err instanceof Error ? err : new Error(String(err));
-    updateMediaItem(messageId, { status: "failed", error: error.message, attempts: item.attempts + 1 });
-    appLogger.warn("Media processing failed", { messageId, kind: item.kind, error: error.message });
-    recordEvent("warn", "media.process_failed", "Failed to process WhatsApp media", {
-      messageId,
-      kind: item.kind,
-      attempts: item.attempts + 1,
-      error: error.message,
-    });
+    recordProcessFailure(item, err);
   }
   return getMediaItem(messageId);
 }

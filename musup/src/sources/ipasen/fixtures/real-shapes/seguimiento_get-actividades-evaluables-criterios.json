@@ -1,0 +1,2320 @@
+{
+  "params": {
+    "enrollment": "1015"
+  },
+  "body": {
+    "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONResponseImpl",
+    "success": true,
+    "message": "OK",
+    "data": [
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadesConvocatoriaDTO",
+        "id_announcement": 1187,
+        "description": "description 450",
+        "start_date": "12/10/2026",
+        "end_date": "13/10/2026",
+        "isFinal": false,
+        "isActive": true,
+        "subjects": [
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.DatoAsignaturaDTO",
+            "name": "name 451",
+            "professor": "professor 452",
+            "activities": [
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1188,
+                "description_materia": "description_materia 453",
+                "code_activity": 1189,
+                "description_activity": "description_activity 454",
+                "subject_activity": "subject_activity 455",
+                "type_activity": "type_activity 456",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15628,
+                    "note": "",
+                    "description": "description 457"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15629,
+                    "note": "",
+                    "description": "description 458"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15631,
+                    "note": "",
+                    "description": "description 459"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15632,
+                    "note": "",
+                    "description": "description 460"
+                  }
+                ],
+                "isForAll": false,
+                "detail": "",
+                "start_date": "14/10/2026",
+                "end_date": "15/10/2026",
+                "start_hour": "09:00",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 461",
+                "descriptionCatacteva": "descriptionCatacteva 462",
+                "commentCatacteva": "commentCatacteva 463",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 464",
+                "order": 10,
+                "creation_date": "16/10/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 3,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              }
+            ]
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.DatoAsignaturaDTO",
+            "name": "name 465",
+            "professor": "professor 466",
+            "activities": [
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1190,
+                "description_materia": "description_materia 467",
+                "code_activity": 1191,
+                "description_activity": "description_activity 468",
+                "subject_activity": "subject_activity 469",
+                "type_activity": "type_activity 470",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 14765,
+                    "note": 8,
+                    "description": "description 471"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 14766,
+                    "note": 8,
+                    "description": "description 472"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 14767,
+                    "note": 8,
+                    "description": "description 473"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 14768,
+                    "note": 8,
+                    "description": "description 474"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 14769,
+                    "note": 8,
+                    "description": "description 475"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 14770,
+                    "note": 8,
+                    "description": "description 476"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 14771,
+                    "note": 8,
+                    "description": "description 477"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 14772,
+                    "note": 8,
+                    "description": "description 478"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 14773,
+                    "note": 8,
+                    "description": "description 479"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 14774,
+                    "note": 8,
+                    "description": "description 480"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 14775,
+                    "note": 8,
+                    "description": "description 481"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 14778,
+                    "note": 8,
+                    "description": "description 482"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 14779,
+                    "note": 8,
+                    "description": "description 483"
+                  }
+                ],
+                "isForAll": false,
+                "detail": "detail 484",
+                "start_date": "17/10/2026",
+                "end_date": "18/10/2026",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 485",
+                "descriptionCatacteva": "descriptionCatacteva 486",
+                "commentCatacteva": "commentCatacteva 487",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 488",
+                "order": 0,
+                "creation_date": "19/10/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 5,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              },
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1192,
+                "description_materia": "description_materia 489",
+                "code_activity": 1193,
+                "description_activity": "description_activity 490",
+                "subject_activity": "subject_activity 491",
+                "type_activity": "type_activity 492",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 14774,
+                    "note": 8,
+                    "description": "description 493"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 14776,
+                    "note": 8,
+                    "description": "description 494"
+                  }
+                ],
+                "isForAll": false,
+                "detail": "detail 495",
+                "start_date": "20/10/2026",
+                "end_date": "21/10/2026",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 496",
+                "descriptionCatacteva": "descriptionCatacteva 497",
+                "commentCatacteva": "commentCatacteva 498",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 499",
+                "order": 10,
+                "creation_date": "22/10/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 5,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              }
+            ]
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.DatoAsignaturaDTO",
+            "name": "name 500",
+            "professor": "professor 501",
+            "activities": [
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1194,
+                "description_materia": "description_materia 502",
+                "code_activity": 1195,
+                "description_activity": "description_activity 503",
+                "subject_activity": "subject_activity 504",
+                "type_activity": "type_activity 505",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15145,
+                    "note": 8,
+                    "description": "description 506"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15090,
+                    "note": 8,
+                    "description": "description 507"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15094,
+                    "note": 8,
+                    "description": "description 508"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15095,
+                    "note": 8,
+                    "description": "description 509"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15113,
+                    "note": 8,
+                    "description": "description 510"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15141,
+                    "note": 8,
+                    "description": "description 511"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15143,
+                    "note": 8,
+                    "description": "description 512"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15144,
+                    "note": 8,
+                    "description": "description 513"
+                  }
+                ],
+                "isForAll": true,
+                "detail": "",
+                "start_date": "23/10/2026",
+                "end_date": "24/10/2026",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 514",
+                "descriptionCatacteva": "descriptionCatacteva 515",
+                "commentCatacteva": "commentCatacteva 516",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 517",
+                "order": 10,
+                "creation_date": "25/10/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 7,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              },
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1196,
+                "description_materia": "description_materia 518",
+                "code_activity": 1197,
+                "description_activity": "description_activity 519",
+                "subject_activity": "subject_activity 520",
+                "type_activity": "type_activity 521",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15137,
+                    "note": "",
+                    "description": "description 522"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15143,
+                    "note": "",
+                    "description": "description 523"
+                  }
+                ],
+                "isForAll": false,
+                "detail": "",
+                "start_date": "26/10/2026",
+                "end_date": "",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 524",
+                "descriptionCatacteva": "descriptionCatacteva 525",
+                "commentCatacteva": "commentCatacteva 526",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 527",
+                "order": 20,
+                "creation_date": "27/10/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 7,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              },
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1198,
+                "description_materia": "description_materia 528",
+                "code_activity": 1199,
+                "description_activity": "description_activity 529",
+                "subject_activity": "subject_activity 530",
+                "type_activity": "type_activity 531",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15094,
+                    "note": 8,
+                    "description": "description 532"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15095,
+                    "note": 8,
+                    "description": "description 533"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15144,
+                    "note": 8,
+                    "description": "description 534"
+                  }
+                ],
+                "isForAll": false,
+                "detail": "detail 535",
+                "start_date": "28/10/2026",
+                "end_date": "",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 536",
+                "descriptionCatacteva": "descriptionCatacteva 537",
+                "commentCatacteva": "commentCatacteva 538",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 539",
+                "order": 20,
+                "creation_date": "29/10/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 7,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              }
+            ]
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.DatoAsignaturaDTO",
+            "name": "name 540",
+            "professor": "professor 541",
+            "activities": [
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1200,
+                "description_materia": "description_materia 542",
+                "code_activity": 1201,
+                "description_activity": "description_activity 543",
+                "subject_activity": "subject_activity 544",
+                "type_activity": "type_activity 545",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15335,
+                    "note": 8,
+                    "description": "description 546"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15337,
+                    "note": 8,
+                    "description": "description 547"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15339,
+                    "note": 8,
+                    "description": "description 548"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15340,
+                    "note": 8,
+                    "description": "description 549"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15343,
+                    "note": 8,
+                    "description": "description 550"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15348,
+                    "note": 8,
+                    "description": "description 551"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15351,
+                    "note": 8,
+                    "description": "description 552"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15373,
+                    "note": 8,
+                    "description": "description 553"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15376,
+                    "note": 8,
+                    "description": "description 554"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15377,
+                    "note": 8,
+                    "description": "description 555"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15379,
+                    "note": 8,
+                    "description": "description 556"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15380,
+                    "note": 8,
+                    "description": "description 557"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15383,
+                    "note": 8,
+                    "description": "description 558"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15386,
+                    "note": 8,
+                    "description": "description 559"
+                  }
+                ],
+                "isForAll": true,
+                "detail": "",
+                "start_date": "30/10/2026",
+                "end_date": "31/10/2026",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 560",
+                "descriptionCatacteva": "descriptionCatacteva 561",
+                "commentCatacteva": "commentCatacteva 562",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 563",
+                "order": 40,
+                "creation_date": "01/11/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 8,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              },
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1202,
+                "description_materia": "description_materia 564",
+                "code_activity": 1203,
+                "description_activity": "description_activity 565",
+                "subject_activity": "subject_activity 566",
+                "type_activity": "type_activity 567",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15335,
+                    "note": 8,
+                    "description": "description 568"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15337,
+                    "note": 8,
+                    "description": "description 569"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15338,
+                    "note": 8,
+                    "description": "description 570"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15339,
+                    "note": 8,
+                    "description": "description 571"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15340,
+                    "note": 8,
+                    "description": "description 572"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15343,
+                    "note": 8,
+                    "description": "description 573"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15344,
+                    "note": 8,
+                    "description": "description 574"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15348,
+                    "note": 8,
+                    "description": "description 575"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15351,
+                    "note": 8,
+                    "description": "description 576"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15375,
+                    "note": 8,
+                    "description": "description 577"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15377,
+                    "note": 8,
+                    "description": "description 578"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15379,
+                    "note": 8,
+                    "description": "description 579"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15380,
+                    "note": 8,
+                    "description": "description 580"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15383,
+                    "note": 8,
+                    "description": "description 581"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15384,
+                    "note": 8,
+                    "description": "description 582"
+                  }
+                ],
+                "isForAll": true,
+                "detail": "",
+                "start_date": "02/11/2026",
+                "end_date": "",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 583",
+                "descriptionCatacteva": "descriptionCatacteva 584",
+                "commentCatacteva": "commentCatacteva 585",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 586",
+                "order": 40,
+                "creation_date": "03/11/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 8,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              },
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1204,
+                "description_materia": "description_materia 587",
+                "code_activity": 1205,
+                "description_activity": "description_activity 588",
+                "subject_activity": "subject_activity 589",
+                "type_activity": "type_activity 590",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15389,
+                    "note": "",
+                    "description": "description 591"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15392,
+                    "note": "",
+                    "description": "description 592"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15335,
+                    "note": "",
+                    "description": "description 593"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15337,
+                    "note": "",
+                    "description": "description 594"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15338,
+                    "note": "",
+                    "description": "description 595"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15339,
+                    "note": "",
+                    "description": "description 596"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15380,
+                    "note": "",
+                    "description": "description 597"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15382,
+                    "note": "",
+                    "description": "description 598"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15383,
+                    "note": "",
+                    "description": "description 599"
+                  }
+                ],
+                "isForAll": true,
+                "detail": "detail 600",
+                "start_date": "04/11/2026",
+                "end_date": "",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 601",
+                "descriptionCatacteva": "descriptionCatacteva 602",
+                "commentCatacteva": "commentCatacteva 603",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 604",
+                "order": 50,
+                "creation_date": "05/11/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 8,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              },
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1206,
+                "description_materia": "description_materia 605",
+                "code_activity": 1207,
+                "description_activity": "description_activity 606",
+                "subject_activity": "subject_activity 607",
+                "type_activity": "type_activity 608",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15389,
+                    "note": "",
+                    "description": "description 609"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15392,
+                    "note": "",
+                    "description": "description 610"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15379,
+                    "note": "",
+                    "description": "description 611"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15384,
+                    "note": "",
+                    "description": "description 612"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15386,
+                    "note": "",
+                    "description": "description 613"
+                  }
+                ],
+                "isForAll": true,
+                "detail": "detail 614",
+                "start_date": "06/11/2026",
+                "end_date": "",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 615",
+                "descriptionCatacteva": "descriptionCatacteva 616",
+                "commentCatacteva": "commentCatacteva 617",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 618",
+                "order": 90,
+                "creation_date": "07/11/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 8,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              }
+            ]
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.DatoAsignaturaDTO",
+            "name": "name 619",
+            "professor": "professor 620",
+            "activities": [
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1208,
+                "description_materia": "description_materia 621",
+                "code_activity": 1209,
+                "description_activity": "description_activity 622",
+                "subject_activity": "subject_activity 623",
+                "type_activity": "type_activity 624",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15097,
+                    "note": 8,
+                    "description": "description 625"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15098,
+                    "note": 8,
+                    "description": "description 626"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15100,
+                    "note": 8,
+                    "description": "description 627"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15103,
+                    "note": 8,
+                    "description": "description 628"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15110,
+                    "note": 8,
+                    "description": "description 629"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15111,
+                    "note": 8,
+                    "description": "description 630"
+                  }
+                ],
+                "isForAll": true,
+                "detail": "detail 631",
+                "start_date": "08/11/2026",
+                "end_date": "09/11/2026",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 632",
+                "descriptionCatacteva": "descriptionCatacteva 633",
+                "commentCatacteva": "commentCatacteva 634",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 635",
+                "order": 1,
+                "creation_date": "10/11/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 11,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              },
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1210,
+                "description_materia": "description_materia 636",
+                "code_activity": 1211,
+                "description_activity": "description_activity 637",
+                "subject_activity": "subject_activity 638",
+                "type_activity": "type_activity 639",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15097,
+                    "note": 8,
+                    "description": "description 640"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15100,
+                    "note": 8,
+                    "description": "description 641"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15101,
+                    "note": 8,
+                    "description": "description 642"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15102,
+                    "note": 8,
+                    "description": "description 643"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15103,
+                    "note": 8,
+                    "description": "description 644"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15110,
+                    "note": 8,
+                    "description": "description 645"
+                  }
+                ],
+                "isForAll": true,
+                "detail": "detail 646",
+                "start_date": "11/11/2026",
+                "end_date": "12/11/2026",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 647",
+                "descriptionCatacteva": "descriptionCatacteva 648",
+                "commentCatacteva": "commentCatacteva 649",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 650",
+                "order": 2,
+                "creation_date": "13/11/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 11,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              }
+            ]
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.DatoAsignaturaDTO",
+            "name": "name 651",
+            "professor": "professor 652",
+            "activities": [
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1212,
+                "description_materia": "description_materia 653",
+                "code_activity": 1213,
+                "description_activity": "description_activity 654",
+                "subject_activity": "subject_activity 655",
+                "type_activity": "type_activity 656",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15192,
+                    "note": 8,
+                    "description": "description 657"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15193,
+                    "note": 8,
+                    "description": "description 658"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15195,
+                    "note": 8,
+                    "description": "description 659"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15210,
+                    "note": 8,
+                    "description": "description 660"
+                  }
+                ],
+                "isForAll": false,
+                "detail": "",
+                "start_date": "14/11/2026",
+                "end_date": "",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 661",
+                "descriptionCatacteva": "descriptionCatacteva 662",
+                "commentCatacteva": "commentCatacteva 663",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 664",
+                "order": 40,
+                "creation_date": "15/11/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 15,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              },
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1214,
+                "description_materia": "description_materia 665",
+                "code_activity": 1215,
+                "description_activity": "description_activity 666",
+                "subject_activity": "subject_activity 667",
+                "type_activity": "type_activity 668",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15192,
+                    "note": 8,
+                    "description": "description 669"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15193,
+                    "note": 8,
+                    "description": "description 670"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15195,
+                    "note": 8,
+                    "description": "description 671"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15208,
+                    "note": 8,
+                    "description": "description 672"
+                  }
+                ],
+                "isForAll": false,
+                "detail": "",
+                "start_date": "16/11/2026",
+                "end_date": "",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 673",
+                "descriptionCatacteva": "descriptionCatacteva 674",
+                "commentCatacteva": "commentCatacteva 675",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 676",
+                "order": 60,
+                "creation_date": "17/11/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 15,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              },
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1216,
+                "description_materia": "description_materia 677",
+                "code_activity": 1217,
+                "description_activity": "description_activity 678",
+                "subject_activity": "subject_activity 679",
+                "type_activity": "type_activity 680",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15201,
+                    "note": 8,
+                    "description": "description 681"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15213,
+                    "note": 8,
+                    "description": "description 682"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15216,
+                    "note": 8,
+                    "description": "description 683"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15219,
+                    "note": 8,
+                    "description": "description 684"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15230,
+                    "note": 8,
+                    "description": "description 685"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15234,
+                    "note": 8,
+                    "description": "description 686"
+                  }
+                ],
+                "isForAll": false,
+                "detail": "",
+                "start_date": "18/11/2026",
+                "end_date": "",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 687",
+                "descriptionCatacteva": "descriptionCatacteva 688",
+                "commentCatacteva": "commentCatacteva 689",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 690",
+                "order": 90,
+                "creation_date": "19/11/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 15,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              },
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1218,
+                "description_materia": "description_materia 691",
+                "code_activity": 1219,
+                "description_activity": "description_activity 692",
+                "subject_activity": "subject_activity 693",
+                "type_activity": "type_activity 694",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15201,
+                    "note": 8,
+                    "description": "description 695"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15213,
+                    "note": 8,
+                    "description": "description 696"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15216,
+                    "note": 8,
+                    "description": "description 697"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15219,
+                    "note": 8,
+                    "description": "description 698"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15230,
+                    "note": 8,
+                    "description": "description 699"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15234,
+                    "note": 8,
+                    "description": "description 700"
+                  }
+                ],
+                "isForAll": false,
+                "detail": "",
+                "start_date": "20/11/2026",
+                "end_date": "",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 701",
+                "descriptionCatacteva": "descriptionCatacteva 702",
+                "commentCatacteva": "commentCatacteva 703",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 704",
+                "order": 110,
+                "creation_date": "21/11/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 15,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              },
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1220,
+                "description_materia": "description_materia 705",
+                "code_activity": 1221,
+                "description_activity": "description_activity 706",
+                "subject_activity": "subject_activity 707",
+                "type_activity": "type_activity 708",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15199,
+                    "note": "",
+                    "description": "description 709"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15208,
+                    "note": "",
+                    "description": "description 710"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15210,
+                    "note": "",
+                    "description": "description 711"
+                  }
+                ],
+                "isForAll": false,
+                "detail": "",
+                "start_date": "22/11/2026",
+                "end_date": "",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 712",
+                "descriptionCatacteva": "descriptionCatacteva 713",
+                "commentCatacteva": "commentCatacteva 714",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 715",
+                "order": 140,
+                "creation_date": "23/11/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 15,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              },
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1222,
+                "description_materia": "description_materia 716",
+                "code_activity": 1223,
+                "description_activity": "description_activity 717",
+                "subject_activity": "subject_activity 718",
+                "type_activity": "type_activity 719",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15197,
+                    "note": "",
+                    "description": "description 720"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15203,
+                    "note": "",
+                    "description": "description 721"
+                  }
+                ],
+                "isForAll": false,
+                "detail": "",
+                "start_date": "24/11/2026",
+                "end_date": "",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 722",
+                "descriptionCatacteva": "descriptionCatacteva 723",
+                "commentCatacteva": "commentCatacteva 724",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 725",
+                "order": 150,
+                "creation_date": "25/11/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 15,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              },
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1224,
+                "description_materia": "description_materia 726",
+                "code_activity": 1225,
+                "description_activity": "description_activity 727",
+                "subject_activity": "subject_activity 728",
+                "type_activity": "type_activity 729",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15205,
+                    "note": "",
+                    "description": "description 730"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15219,
+                    "note": "",
+                    "description": "description 731"
+                  },
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.NoteDTO",
+                    "screen_code": 15227,
+                    "note": "",
+                    "description": "description 732"
+                  }
+                ],
+                "isForAll": false,
+                "detail": "",
+                "start_date": "26/11/2026",
+                "end_date": "",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 733",
+                "descriptionCatacteva": "descriptionCatacteva 734",
+                "commentCatacteva": "commentCatacteva 735",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 736",
+                "order": 160,
+                "creation_date": "27/11/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 15,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": true,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": true,
+                "attitude": true,
+                "model_calification": false
+              }
+            ]
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.DatoAsignaturaDTO",
+            "name": "name 737",
+            "professor": "professor 738",
+            "activities": [
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1226,
+                "description_materia": "description_materia 739",
+                "code_activity": 1227,
+                "description_activity": "description_activity 740",
+                "subject_activity": "subject_activity 741",
+                "type_activity": "type_activity 742",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [],
+                "note": "7,5",
+                "isForAll": false,
+                "detail": "detail 743",
+                "start_date": "28/11/2026",
+                "end_date": "29/11/2026",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 744",
+                "descriptionCatacteva": "descriptionCatacteva 745",
+                "commentCatacteva": "commentCatacteva 746",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 747",
+                "order": 11,
+                "creation_date": "30/11/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 294,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": false,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": false,
+                "attitude": true,
+                "model_calification": true
+              },
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1228,
+                "description_materia": "description_materia 748",
+                "code_activity": 1229,
+                "description_activity": "description_activity 749",
+                "subject_activity": "subject_activity 750",
+                "type_activity": "type_activity 751",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [],
+                "note": "Bien",
+                "isForAll": false,
+                "detail": "detail 753",
+                "start_date": "01/12/2026",
+                "end_date": "02/12/2026",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 754",
+                "descriptionCatacteva": "descriptionCatacteva 755",
+                "commentCatacteva": "commentCatacteva 756",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 757",
+                "order": 12,
+                "creation_date": "03/12/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 294,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": false,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": false,
+                "attitude": true,
+                "model_calification": true
+              },
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1230,
+                "description_materia": "description_materia 758",
+                "code_activity": 1231,
+                "description_activity": "description_activity 759",
+                "subject_activity": "subject_activity 760",
+                "type_activity": "type_activity 761",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [],
+                "note": "Sobresaliente",
+                "isForAll": false,
+                "detail": "detail 763",
+                "start_date": "04/12/2026",
+                "end_date": "05/12/2026",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 764",
+                "descriptionCatacteva": "descriptionCatacteva 765",
+                "commentCatacteva": "commentCatacteva 766",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 767",
+                "order": 12,
+                "creation_date": "06/12/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 294,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": false,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": false,
+                "attitude": true,
+                "model_calification": true
+              }
+            ]
+          }
+        ],
+        "criterions": [
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15628,
+            "description": "description 768"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15629,
+            "description": "description 769"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15631,
+            "description": "description 770"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15632,
+            "description": "description 771"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 14765,
+            "description": "description 772"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 14766,
+            "description": "description 773"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 14767,
+            "description": "description 774"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 14768,
+            "description": "description 775"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 14769,
+            "description": "description 776"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 14770,
+            "description": "description 777"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 14771,
+            "description": "description 778"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 14772,
+            "description": "description 779"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 14773,
+            "description": "description 780"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 14774,
+            "description": "description 781"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 14775,
+            "description": "description 782"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 14776,
+            "description": "description 783"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 14778,
+            "description": "description 784"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 14779,
+            "description": "description 785"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15192,
+            "description": "description 786"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15193,
+            "description": "description 787"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15195,
+            "description": "description 788"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15197,
+            "description": "description 789"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15199,
+            "description": "description 790"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15201,
+            "description": "description 791"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15203,
+            "description": "description 792"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15205,
+            "description": "description 793"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15208,
+            "description": "description 794"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15210,
+            "description": "description 795"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15213,
+            "description": "description 796"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15216,
+            "description": "description 797"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15219,
+            "description": "description 798"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15227,
+            "description": "description 799"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15230,
+            "description": "description 800"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15234,
+            "description": "description 801"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15090,
+            "description": "description 802"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15094,
+            "description": "description 803"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15095,
+            "description": "description 804"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15113,
+            "description": "description 805"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15137,
+            "description": "description 806"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15141,
+            "description": "description 807"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15143,
+            "description": "description 808"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15144,
+            "description": "description 809"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15145,
+            "description": "description 810"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15335,
+            "description": "description 811"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15337,
+            "description": "description 812"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15338,
+            "description": "description 813"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15339,
+            "description": "description 814"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15340,
+            "description": "description 815"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15343,
+            "description": "description 816"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15344,
+            "description": "description 817"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15348,
+            "description": "description 818"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15351,
+            "description": "description 819"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15373,
+            "description": "description 820"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15375,
+            "description": "description 821"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15376,
+            "description": "description 822"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15377,
+            "description": "description 823"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15379,
+            "description": "description 824"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15380,
+            "description": "description 825"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15382,
+            "description": "description 826"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15383,
+            "description": "description 827"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15384,
+            "description": "description 828"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15386,
+            "description": "description 829"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15389,
+            "description": "description 830"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15392,
+            "description": "description 831"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15097,
+            "description": "description 832"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15098,
+            "description": "description 833"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15100,
+            "description": "description 834"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15101,
+            "description": "description 835"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15102,
+            "description": "description 836"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15103,
+            "description": "description 837"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15110,
+            "description": "description 838"
+          },
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CriteriosDTO",
+            "screen_code": 15111,
+            "description": "description 839"
+          }
+        ]
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadesConvocatoriaDTO",
+        "id_announcement": 1232,
+        "description": "description 840",
+        "start_date": "07/12/2026",
+        "end_date": "08/12/2026",
+        "isFinal": false,
+        "isActive": true,
+        "subjects": [],
+        "criterions": []
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadesConvocatoriaDTO",
+        "id_announcement": 1233,
+        "description": "description 841",
+        "start_date": "09/12/2026",
+        "end_date": "10/12/2026",
+        "isFinal": true,
+        "isActive": true,
+        "subjects": [
+          {
+            "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.DatoAsignaturaDTO",
+            "name": "name 842",
+            "professor": "professor 843",
+            "activities": [
+              {
+                "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadEvaluableDTO",
+                "id": 1234,
+                "description_materia": "description_materia 844",
+                "code_activity": 1235,
+                "description_activity": "description_activity 845",
+                "subject_activity": "subject_activity 846",
+                "type_activity": "type_activity 847",
+                "isSchedule": false,
+                "isPostNote": true,
+                "note_array": [],
+                "note": "Bien",
+                "isForAll": false,
+                "detail": "detail 849",
+                "start_date": "11/12/2026",
+                "end_date": "12/12/2026",
+                "start_hour": "",
+                "end_hour": "",
+                "isCheck": false,
+                "idCatacteva": "idCatacteva 850",
+                "descriptionCatacteva": "descriptionCatacteva 851",
+                "commentCatacteva": "commentCatacteva 852",
+                "isDiary": false,
+                "isCurrent": true,
+                "professor": "professor 853",
+                "order": 11,
+                "creation_date": "13/12/2026",
+                "id_pubAct": null,
+                "information": "",
+                "descriptionAttached": "",
+                "url": "",
+                "acta_order": 294,
+                "diary_score": [
+                  {
+                    "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.CalificacionDTO",
+                    "delivery_date": "",
+                    "note": "",
+                    "information_date": "",
+                    "comment": "",
+                    "isPositive": false,
+                    "isNegative": false
+                  }
+                ],
+                "eva_combas": false,
+                "order_2021": false,
+                "fp": false,
+                "lomloe": false,
+                "attitude": true,
+                "model_calification": true
+              }
+            ]
+          }
+        ],
+        "criterions": []
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.ActividadesConvocatoriaDTO",
+        "id_announcement": 1236,
+        "description": "description 854",
+        "start_date": "15/09/2026",
+        "end_date": "16/09/2026",
+        "isFinal": false,
+        "isActive": false,
+        "subjects": [],
+        "criterions": []
+      }
+    ],
+    "errors": [],
+    "meta": {
+      "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONMetaImpl",
+      "version": "1.0"
+    }
+  }
+}

@@ -18,6 +18,12 @@ export type FakeApiCall = {
   body: string;
 };
 
+export type FakeAttachmentPayload = {
+  data: Buffer;
+  mimeType: string;
+  fileName?: string;
+};
+
 export function formatSpanishDate(date: Date): string {
   const d = String(date.getUTCDate()).padStart(2, "0");
   const m = String(date.getUTCMonth() + 1).padStart(2, "0");
@@ -44,6 +50,7 @@ export class FakeIpasenApi {
   alwaysRejectGet401 = false;
   failEndpoints: Record<string, number> = {};
   timeoutSignatures = false;
+  timeoutRequests = false;
   signatureHomeCount = 1;
 
   // Mutable fixtures so tests can simulate grade changes, old messages, etc.
@@ -56,6 +63,9 @@ export class FakeIpasenApi {
   homeProcesses: Array<Record<string, unknown>>;
   pendingSignatures: Array<Record<string, unknown>>;
   agendaEvents: Array<Record<string, unknown>>;
+  infoSessionSons: Array<Record<string, unknown>>;
+  attachmentsByCode: Record<string, FakeAttachmentPayload> = {};
+  attachmentsByUrl: Record<string, FakeAttachmentPayload> = {};
 
   constructor(today = new Date()) {
     this.today = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
@@ -80,26 +90,25 @@ export class FakeIpasenApi {
                   start_date: yesterdayStr,
                   professor: "Molina",
                   descriptionCatacteva: "SPEAKING",
-                  diary_score: [
-                    {
-                      delivery_date: todayStr,
-                      note: 10,
-                      note_array: [{ note: 10, description: "ING.1" }],
-                    },
-                  ],
+                  note: "10",
+                  note_array: [{ note: 10, description: "ING.1" }],
+                  diary_score: [{ delivery_date: todayStr, note: "" }],
                 },
                 {
                   description_activity: "Unit 2 Exam",
                   start_date: fiveDaysAheadStr,
                   professor: "Molina",
                   descriptionCatacteva: "EXAM",
-                  diary_score: [{}],
+                  note_array: [],
+                  diary_score: [{ note: "" }],
                 },
                 {
                   description_activity: "Old Baseline Quiz",
                   start_date: twentyDaysAgoStr,
                   professor: "Molina",
-                  diary_score: [{ note: 8 }],
+                  note: "8",
+                  note_array: [],
+                  diary_score: [{ note: "" }],
                 },
               ],
             },
@@ -118,7 +127,9 @@ export class FakeIpasenApi {
                   start_date: yesterdayStr,
                   professor: "Sánchez, Pedro",
                   descriptionCatacteva: "AUDICIÓN",
-                  diary_score: [{ delivery_date: todayStr, note: 9 }],
+                  note: "9",
+                  note_array: [],
+                  diary_score: [{ delivery_date: todayStr, note: "" }],
                 },
               ],
             },
@@ -138,7 +149,9 @@ export class FakeIpasenApi {
           course: "1ª Evaluación",
           dateStart: termStartStr,
           dateFinish: termFinishStr,
-          grades: [
+          isFinished: false,
+          isActive: true,
+          subjects: [
             { subject: "Inglés", grade: "9" },
             { subject: "Matemáticas", grade: "8" },
           ],
@@ -150,6 +163,9 @@ export class FakeIpasenApi {
           course: "1ª Evaluación",
           dateStart: termStartStr,
           dateFinish: termFinishStr,
+          isFinished: false,
+          isActive: true,
+          subjects: [],
         },
       ],
     };
@@ -160,15 +176,22 @@ export class FakeIpasenApi {
           section: "Diciembre",
           items: [
             {
-              codeabsence: "A1",
+              codeabsence: 1001,
               dateabsence: yesterdayStr,
+              type: "I",
+              typetext: "Injustificada",
               canjustified: true,
+              codejustification: null,
+              motive: "",
               section: "9:00 - 9:30",
               subject: "Lengua",
             },
             {
-              codeabsence: "A2",
+              codeabsence: 1002,
               dateabsence: twoDaysAgoStr,
+              type: "J",
+              typetext: "Justificada",
+              canjustified: true,
               codejustification: "J2",
               motive: "Enfermedad",
               section: "10:00 - 11:00",
@@ -265,23 +288,38 @@ export class FakeIpasenApi {
 
     this.conversationsById = {
       100: [
-        { id: 99, subject: "Mensaje antiguo", body_message: "viejo", enrollment: Number(FAKE_ANA_SCHOOL) },
+        {
+          id: 99,
+          subject: "Mensaje antiguo",
+          body_message: "viejo",
+          enrollment: Number(FAKE_ANA_SCHOOL),
+          hasAttachment: false,
+          attachments: [],
+        },
         {
           id: 100,
           subject: "Excursión",
           body_message: "<p>El martes vamos de excursión. Traed gorra y agua.</p>",
           enrollment: Number(FAKE_ANA_SCHOOL),
-          sender: "García López, Laura",
           date: `${todayStr} 10:00`,
-          attachments: [{ attachmentName: "autorizacion.pdf", url: "https://example.org/autorizacion.pdf" }],
+          hasAttachment: true,
+          attachments: [
+            {
+              id: 501,
+              attachmentName: "autorizacion.pdf",
+              url: "https://example.org/autorizacion.pdf",
+              type: "pdf",
+            },
+          ],
         },
         {
           id: 100,
           subject: "Excursión",
           body_message: "<p>El martes vamos de excursión. Traed gorra y agua.</p>",
           enrollment: Number(FAKE_PABLO_SCHOOL),
-          sender: "García López, Laura",
           date: `${todayStr} 10:00`,
+          hasAttachment: false,
+          attachments: [],
         },
       ],
       101: [
@@ -290,9 +328,16 @@ export class FakeIpasenApi {
           subject: "Inglés",
           body_message: "Repasad la unidad 1 para el viernes.",
           enrollment: Number(FAKE_ANA_SCHOOL),
-          sender: "Molina",
           date: `${yesterdayStr} 14:30`,
-          attachments: [{ attachmentName: "unit1.pdf", url: "https://example.org/unit1.pdf" }],
+          hasAttachment: true,
+          attachments: [
+            {
+              id: 502,
+              attachmentName: "unit1.pdf",
+              url: "https://example.org/unit1.pdf",
+              type: "pdf",
+            },
+          ],
         },
       ],
       102: [
@@ -301,8 +346,9 @@ export class FakeIpasenApi {
           subject: "Concierto de Navidad",
           body_message: "<p>El concierto de piano será el 18/12 a las 18:00 en el auditorio.</p>",
           enrollment: Number(FAKE_ANA_CONSERVATORIO),
-          sender: "Sánchez, Pedro",
           date: `${yesterdayStr} 17:00`,
+          hasAttachment: false,
+          attachments: [],
         },
       ],
     };
@@ -329,11 +375,48 @@ export class FakeIpasenApi {
       },
     ];
 
+    this.infoSessionSons = [
+      {
+        fullname: "Ana Prueba",
+        simpleName: "Ana",
+        enrollment: FAKE_ANA_SCHOOL,
+        course: "3º Primaria",
+        unity: "3ºA",
+        tutor: "García López, Laura",
+        description: "CEIP Test",
+        centerCode: "C1",
+        age: 8,
+      },
+      {
+        fullname: "Ana Prueba",
+        simpleName: "Ana",
+        enrollment: FAKE_ANA_CONSERVATORIO,
+        course: "2º Elemental",
+        unity: "Piano",
+        tutor: "Sánchez, Pedro",
+        description: "Conservatorio Elemental",
+        centerCode: "C2",
+        age: 8,
+      },
+      {
+        fullname: "Pablo Prueba",
+        simpleName: "Pablo",
+        enrollment: FAKE_PABLO_SCHOOL,
+        course: "5 años",
+        unity: "5B",
+        tutor: "Ruiz, Marta",
+        description: "CEIP Test",
+        centerCode: "C1",
+        age: 5,
+      },
+    ];
+
     this.agendaEvents = [
       {
         initdate: threeDaysAheadStr,
         endDate: threeDaysAheadStr,
         title: "Festivo local",
+        enrollment: "",
         category: "Festivo",
       },
     ];
@@ -344,7 +427,7 @@ export class FakeIpasenApi {
     rawUrl: string,
     headers: Record<string, string>,
     body: string,
-  ): { status: number; headers?: Record<string, string>; body: unknown } {
+  ): { status: number; headers?: Record<string, string>; body: unknown; rawBody?: Buffer } {
     const parsed = new URL(rawUrl);
     const marker = "/api/public/";
     const markerIndex = parsed.pathname.indexOf(marker);
@@ -463,6 +546,27 @@ export class FakeIpasenApi {
       extraHeaders["token-renew"] = this.renewTokenOnGet;
     }
 
+    const attachment =
+      this.attachmentsByUrl[rawUrl] ??
+      (apiPath === "mensajeria/descarga-adj-men" && params.code
+        ? this.attachmentsByCode[params.code]
+        : undefined);
+    if (attachment) {
+      return {
+        status: 200,
+        headers: {
+          ...extraHeaders,
+          "Content-Type": attachment.mimeType,
+          "Content-Length": String(attachment.data.length),
+          ...(attachment.fileName
+            ? { "Content-Disposition": `attachment; filename="${attachment.fileName}"` }
+            : {}),
+        },
+        body: undefined,
+        rawBody: attachment.data,
+      };
+    }
+
     const data = this.routeGet(apiPath, params);
     if (data === undefined) {
       return {
@@ -485,92 +589,40 @@ export class FakeIpasenApi {
         return {
           "@class": "x",
           simpleName: "Tutor",
-          sons: [
-            {
-              fullname: "Ana Prueba",
-              simpleName: "Ana",
-              enrollment: FAKE_ANA_SCHOOL,
-              course: "3º Primaria",
-              unity: "3ºA",
-              tutor: "García López, Laura",
-              description: "CEIP Test",
-              centerCode: "C1",
-              age: 8,
-            },
-            {
-              fullname: "Ana Prueba",
-              simpleName: "Ana",
-              enrollment: FAKE_ANA_CONSERVATORIO,
-              course: "2º Elemental",
-              unity: "Piano",
-              tutor: "Sánchez, Pedro",
-              description: "Conservatorio Elemental",
-              centerCode: "C2",
-              age: 8,
-            },
-            {
-              fullname: "Pablo Prueba",
-              simpleName: "Pablo",
-              enrollment: FAKE_PABLO_SCHOOL,
-              course: "5 años",
-              unity: "5B",
-              tutor: "Ruiz, Marta",
-              description: "CEIP Test",
-              centerCode: "C1",
-              age: 5,
-            },
-          ],
+          sons: this.infoSessionSons,
         };
 
-      case "generales/home":
+      case "generales/home": {
+        const sonsByName = new Map<
+          string,
+          { fullname: string; simpleName: string; enrollment: Array<Record<string, unknown>> }
+        >();
+        for (const son of this.infoSessionSons) {
+          const simpleName = String(son.simpleName || son.fullname || "");
+          const fullname = String(son.fullname || simpleName);
+          const group = sonsByName.get(simpleName) ?? { fullname, simpleName, enrollment: [] };
+          group.enrollment.push({
+            enrollment: son.enrollment,
+            denomination: son.description,
+            center: son.centerCode,
+            course: son.course,
+            unit: son.unity,
+            tutor: son.tutor,
+          });
+          sonsByName.set(simpleName, group);
+        }
         return [
           {
             processes: this.homeProcesses,
             notifications: [{ type: "FIRMAS", count: this.signatureHomeCount }],
             session: [
               {
-                sons: [
-                  {
-                    simpleName: "Ana",
-                    enrollment: [
-                      {
-                        enrollment: FAKE_ANA_SCHOOL,
-                        denomination: "CEIP Test",
-                        center: "C1",
-                        phone_centro: "900000000",
-                        web: "https://example.org",
-                        course: "3º Primaria",
-                        unit: "3ºA",
-                        tutor: "García López, Laura",
-                      },
-                      {
-                        enrollment: FAKE_ANA_CONSERVATORIO,
-                        denomination: "Conservatorio Elemental",
-                        center: "C2",
-                        course: "2º Elemental",
-                        unit: "Piano",
-                        tutor: "Sánchez, Pedro",
-                      },
-                    ],
-                  },
-                  {
-                    simpleName: "Pablo",
-                    enrollment: [
-                      {
-                        enrollment: FAKE_PABLO_SCHOOL,
-                        denomination: "CEIP Test",
-                        center: "C1",
-                        course: "5 años",
-                        unit: "5B",
-                        tutor: "Ruiz, Marta",
-                      },
-                    ],
-                  },
-                ],
+                sons: [...sonsByName.values()],
               },
             ],
           },
         ];
+      }
 
       case "mensajeria/get-comunicaciones": {
         const page = Number(params.page || 1);
@@ -643,12 +695,23 @@ export class FakeIpasenApi {
       }
       const body = typeof init?.body === "string" ? init.body : "";
 
+      if (this.timeoutRequests) {
+        this.calls.push({ method, path: new URL(url).pathname, params: {}, headers, body });
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      }
+
       if (url.includes("firma/ipasen/bandeja-firma") && this.timeoutSignatures) {
         this.calls.push({ method, path: "firma/ipasen/bandeja-firma", params: {}, headers, body });
         throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
       }
 
       const result = this.handleRequest(method, url, headers, body);
+      if (result.rawBody !== undefined) {
+        return new Response(new Uint8Array(result.rawBody), {
+          status: result.status,
+          headers: result.headers,
+        });
+      }
       return new Response(JSON.stringify(result.body), {
         status: result.status,
         headers: {
@@ -667,7 +730,7 @@ export class FakeIpasenApi {
         req.on("end", () => {
           const url = `http://127.0.0.1${req.url || "/"}`;
           const method = (req.method || "GET").toUpperCase();
-          if (url.includes("firma/ipasen/bandeja-firma") && this.timeoutSignatures) {
+          if (this.timeoutRequests || (url.includes("firma/ipasen/bandeja-firma") && this.timeoutSignatures)) {
             res.writeHead(504, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ success: false, errors: [{ status: 504, detail: "Timeout" }] }));
             return;
@@ -678,6 +741,11 @@ export class FakeIpasenApi {
           }
           const body = Buffer.concat(chunks).toString("utf8");
           const result = this.handleRequest(method, url, headers, body);
+          if (result.rawBody !== undefined) {
+            res.writeHead(result.status, result.headers);
+            res.end(result.rawBody);
+            return;
+          }
           const json = JSON.stringify(result.body);
           res.writeHead(result.status, {
             "Content-Type": "application/json",

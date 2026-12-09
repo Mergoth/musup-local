@@ -1,0 +1,185 @@
+{
+  "params": {
+    "enrollment": "1002"
+  },
+  "body": {
+    "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONResponseImpl",
+    "success": true,
+    "message": "OK",
+    "data": [
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.MateriasMatriculaDTO",
+        "codesubjectenrollment": 1141,
+        "codesubject": 1142,
+        "unit": "unit 324",
+        "subjectgroup": "subjectgroup 325",
+        "subject": "subject 326",
+        "credits": "",
+        "state": "state 327",
+        "adaptation": "",
+        "approved": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.MateriasMatriculaDTO",
+        "codesubjectenrollment": 1143,
+        "codesubject": 1144,
+        "unit": "unit 328",
+        "subjectgroup": "subjectgroup 329",
+        "subject": "subject 330",
+        "credits": "",
+        "state": "state 331",
+        "adaptation": "",
+        "approved": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.MateriasMatriculaDTO",
+        "codesubjectenrollment": 1145,
+        "codesubject": 1146,
+        "unit": "unit 332",
+        "subjectgroup": "subjectgroup 333",
+        "subject": "subject 334",
+        "credits": "",
+        "state": "state 335",
+        "adaptation": "",
+        "approved": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.MateriasMatriculaDTO",
+        "codesubjectenrollment": 1147,
+        "codesubject": 1148,
+        "unit": "unit 336",
+        "subjectgroup": "subjectgroup 337",
+        "subject": "subject 338",
+        "credits": "",
+        "state": "state 339",
+        "adaptation": "",
+        "approved": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.MateriasMatriculaDTO",
+        "codesubjectenrollment": 1149,
+        "codesubject": 1150,
+        "unit": "unit 340",
+        "subjectgroup": "subjectgroup 341",
+        "subject": "subject 342",
+        "credits": "",
+        "state": "state 343",
+        "adaptation": "",
+        "approved": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.MateriasMatriculaDTO",
+        "codesubjectenrollment": 1151,
+        "codesubject": 1152,
+        "unit": "unit 344",
+        "subjectgroup": "subjectgroup 345",
+        "subject": "subject 346",
+        "credits": "",
+        "state": "state 347",
+        "adaptation": "",
+        "approved": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.MateriasMatriculaDTO",
+        "codesubjectenrollment": 1153,
+        "codesubject": 1154,
+        "unit": "unit 348",
+        "subjectgroup": "subjectgroup 349",
+        "subject": "subject 350",
+        "credits": "",
+        "state": "state 351",
+        "adaptation": "",
+        "approved": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.MateriasMatriculaDTO",
+        "codesubjectenrollment": 1155,
+        "codesubject": 1156,
+        "unit": "unit 352",
+        "subjectgroup": "subjectgroup 353",
+        "subject": "subject 354",
+        "credits": "",
+        "state": "state 355",
+        "adaptation": "",
+        "approved": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.MateriasMatriculaDTO",
+        "codesubjectenrollment": 1157,
+        "codesubject": 1158,
+        "unit": "unit 356",
+        "subjectgroup": "subjectgroup 357",
+        "subject": "subject 358",
+        "credits": "",
+        "state": "state 359",
+        "adaptation": "",
+        "approved": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.MateriasMatriculaDTO",
+        "codesubjectenrollment": 1159,
+        "codesubject": 1160,
+        "unit": "unit 360",
+        "subjectgroup": "subjectgroup 361",
+        "subject": "subject 362",
+        "credits": "",
+        "state": "state 363",
+        "adaptation": "",
+        "approved": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.MateriasMatriculaDTO",
+        "codesubjectenrollment": 1161,
+        "codesubject": 1162,
+        "unit": "unit 364",
+        "subjectgroup": "subjectgroup 365",
+        "subject": "subject 366",
+        "credits": "",
+        "state": "state 367",
+        "adaptation": "",
+        "approved": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.MateriasMatriculaDTO",
+        "codesubjectenrollment": 1163,
+        "codesubject": 1164,
+        "unit": "unit 368",
+        "subjectgroup": "subjectgroup 369",
+        "subject": "subject 370",
+        "credits": "",
+        "state": "state 371",
+        "adaptation": "",
+        "approved": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.MateriasMatriculaDTO",
+        "codesubjectenrollment": 1165,
+        "codesubject": 1166,
+        "unit": "unit 372",
+        "subjectgroup": "subjectgroup 373",
+        "subject": "subject 374",
+        "credits": "",
+        "state": "state 375",
+        "adaptation": "",
+        "approved": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.MateriasMatriculaDTO",
+        "codesubjectenrollment": 1167,
+        "codesubject": 1168,
+        "unit": "unit 376",
+        "subjectgroup": "subjectgroup 377",
+        "subject": "subject 378",
+        "credits": "",
+        "state": "state 379",
+        "adaptation": "",
+        "approved": false
+      }
+    ],
+    "errors": [],
+    "meta": {
+      "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONMetaImpl",
+      "version": "1.0"
+    }
+  }
+}

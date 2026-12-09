@@ -337,6 +337,10 @@ h2 {
   border-bottom: 1px solid var(--line);
 }
 
+.metric-row strong {
+  text-align: right;
+}
+
 .metric-row:last-child {
   border-bottom: 0;
 }
@@ -733,9 +737,15 @@ label {
 }
 
 .setting-row {
+  display: grid;
   grid-template-columns: 112px minmax(0, 1fr);
   align-items: center;
   gap: 12px;
+  margin-top: 10px;
+}
+
+.setting-row > label {
+  margin-top: 0;
 }
 
 .setting-row > span {
@@ -786,7 +796,8 @@ label {
   min-width: 0;
 }
 
-.copy-to-all {
+.copy-to-all,
+.clear-secret-button {
   flex: 0 0 auto;
   min-height: var(--control-height);
   font-size: 13px;
@@ -1164,7 +1175,8 @@ select[multiple] {
   margin-top: 0;
 }
 
-.ipasen-privacy-note {
+.ipasen-privacy-note,
+.ipasen-field-hint {
   margin: 12px 0 0;
   font-size: 12px;
   line-height: 1.45;

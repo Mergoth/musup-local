@@ -4,21 +4,28 @@ import type { SqlValue } from "sql.js";
 import { config } from "../config.js";
 import { appLogger } from "../appLogger.js";
 import { allRows, firstRow, getDb, saveDb } from "../db/database.js";
-import type { MediaItem, MediaKind, MediaStatus } from "./mediaTypes.js";
+import { isStuckDownload, type MediaItem, type MediaKind, type MediaStatus } from "./mediaTypes.js";
 
 export type MediaItemInput = {
   messageId: string;
+  parentMessageId?: string | null;
   chatJid: string;
   kind: MediaKind;
   status: MediaStatus;
   mimeType: string;
+  fileName?: string | null;
   filePath?: string | null;
+  attempts?: number;
 };
 
-type MediaItemPatch = Partial<Pick<MediaItem, "status" | "resultText" | "error" | "attempts" | "filePath">>;
+type MediaItemPatch = Partial<
+  Pick<MediaItem, "kind" | "status" | "mimeType" | "resultText" | "error" | "attempts" | "filePath">
+>;
 
 const columns: Record<keyof MediaItemPatch, string> = {
+  kind: "kind",
   status: "status",
+  mimeType: "mime_type",
   resultText: "result_text",
   error: "error",
   attempts: "attempts",
@@ -30,12 +37,21 @@ export function mediaDir(): string {
 }
 
 function toMediaItem(row: Record<string, SqlValue>): MediaItem {
+  const rawKind = String(row.kind);
+  const kind: MediaKind =
+    rawKind === "voice" ? "voice" : rawKind === "document" ? "document" : "picture";
   return {
     messageId: String(row.message_id),
+    ...(row.parent_message_id === null || row.parent_message_id === undefined
+      ? {}
+      : { parentMessageId: String(row.parent_message_id) }),
     chatJid: String(row.chat_jid),
-    kind: row.kind === "voice" ? "voice" : "picture",
+    kind,
     status: String(row.status) as MediaStatus,
     mimeType: String(row.mime_type || ""),
+    ...(row.file_name === null || row.file_name === undefined
+      ? {}
+      : { fileName: String(row.file_name) }),
     filePath: row.file_path === null || row.file_path === undefined ? null : String(row.file_path),
     resultText: row.result_text === null || row.result_text === undefined ? null : String(row.result_text),
     error: row.error === null || row.error === undefined ? null : String(row.error),
@@ -59,9 +75,21 @@ export function upsertMediaItem(input: MediaItemInput): boolean {
   const now = new Date().toISOString();
   getDb().run(
     `insert or ignore into media_items
-       (message_id, chat_jid, kind, status, mime_type, file_path, attempts, created_at, updated_at)
-     values (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-    [input.messageId, input.chatJid, input.kind, input.status, input.mimeType, input.filePath ?? null, now, now],
+       (message_id, parent_message_id, chat_jid, kind, status, mime_type, file_name, file_path, attempts, created_at, updated_at)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      input.messageId,
+      input.parentMessageId ?? null,
+      input.chatJid,
+      input.kind,
+      input.status,
+      input.mimeType,
+      input.fileName ?? null,
+      input.filePath ?? null,
+      input.attempts ?? 0,
+      now,
+      now,
+    ],
   );
   const inserted = getDb().getRowsModified() > 0;
   if (inserted) saveDb();
@@ -80,6 +108,27 @@ export function getMediaItems(messageIds: string[]): Map<string, MediaItem> {
     if (item) items.set(messageId, item);
   }
   return items;
+}
+
+export function getMediaItemsByParent(parentMessageId: string): MediaItem[] {
+  return allRows(
+    "select * from media_items where parent_message_id = ? order by created_at asc, message_id asc",
+    [parentMessageId],
+  ).map(toMediaItem);
+}
+
+export function getMediaItemsForMessages(messageIds: string[]): Map<string, MediaItem[]> {
+  const byOwner = new Map<string, MediaItem[]>();
+  for (const messageId of messageIds) {
+    const rows = allRows(
+      `select * from media_items
+       where message_id = ? or parent_message_id = ?
+       order by created_at asc, message_id asc`,
+      [messageId, messageId],
+    ).map(toMediaItem);
+    if (rows.length > 0) byOwner.set(messageId, rows);
+  }
+  return byOwner;
 }
 
 export function listMediaByStatus(statuses: MediaStatus[]): MediaItem[] {
@@ -112,11 +161,55 @@ export function deleteMediaFile(messageId: string): void {
   updateMediaItem(messageId, { filePath: null });
 }
 
+const pinnedMediaOwners = new Map<string, number>();
+
+export function pinMediaOwners(ownerIds: Iterable<string>): () => void {
+  const pinned = [...new Set(ownerIds)];
+  for (const id of pinned) {
+    pinnedMediaOwners.set(id, (pinnedMediaOwners.get(id) ?? 0) + 1);
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    for (const id of pinned) {
+      const next = (pinnedMediaOwners.get(id) ?? 0) - 1;
+      if (next <= 0) pinnedMediaOwners.delete(id);
+      else pinnedMediaOwners.set(id, next);
+    }
+  };
+}
+
 // Drops records (and files) whose message is no longer retained.
 export function purgeMediaItems(keepMessageIds: Set<string>): number {
-  const stale = allRows("select message_id, file_path from media_items").filter(
-    (row) => !keepMessageIds.has(String(row.message_id)),
+  const now = new Date();
+  const rows = allRows(
+    "select message_id, parent_message_id, file_path, status, updated_at from media_items",
   );
+  // Keep in-flight downloads (and sibling attachments of the same message) until they settle.
+  const activeDownloadingOwners = new Set<string>();
+  for (const row of rows) {
+    const status = String(row.status) as MediaStatus;
+    const updatedAt = String(row.updated_at || "");
+    if (status === "downloading" && !isStuckDownload({ status, updatedAt }, now)) {
+      const ownerId =
+        row.parent_message_id === null || row.parent_message_id === undefined
+          ? String(row.message_id)
+          : String(row.parent_message_id);
+      activeDownloadingOwners.add(ownerId);
+    }
+  }
+  const stale = rows.filter((row) => {
+    const ownerId =
+      row.parent_message_id === null || row.parent_message_id === undefined
+        ? String(row.message_id)
+        : String(row.parent_message_id);
+    return (
+      !keepMessageIds.has(ownerId) &&
+      !activeDownloadingOwners.has(ownerId) &&
+      !pinnedMediaOwners.has(ownerId)
+    );
+  });
   if (stale.length === 0) return 0;
 
   for (const row of stale) {

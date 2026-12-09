@@ -69,3 +69,47 @@ test("orphan media files without a record are removed", () => {
   assert.equal(fs.existsSync(orphan), false);
   assert.equal(fs.existsSync(owned), true);
 });
+
+test("attachment media items link via parentMessageId and purge with their parent message", () => {
+  fs.mkdirSync(store.mediaDir(), { recursive: true });
+  const keepFile = path.join(store.mediaDir(), "att-keep.pdf");
+  const dropFile = path.join(store.mediaDir(), "att-drop.jpg");
+  fs.writeFileSync(keepFile, "pdf");
+  fs.writeFileSync(dropFile, "jpg");
+
+  store.upsertMediaItem({
+    messageId: "ipasen:msg:1#att:0",
+    parentMessageId: "ipasen:msg:1",
+    chatJid: "ipasen:enrollment:1001",
+    kind: "document",
+    status: "pending",
+    mimeType: "application/pdf",
+    fileName: "circular.pdf",
+    filePath: keepFile,
+  });
+  store.upsertMediaItem({
+    messageId: "ipasen:msg:2#att:0",
+    parentMessageId: "ipasen:msg:2",
+    chatJid: "ipasen:enrollment:1001",
+    kind: "picture",
+    status: "pending",
+    mimeType: "image/jpeg",
+    fileName: "flyer.jpg",
+    filePath: dropFile,
+  });
+
+  const children = store.getMediaItemsByParent("ipasen:msg:1");
+  assert.equal(children.length, 1);
+  assert.equal(children[0]?.kind, "document");
+  assert.equal(children[0]?.fileName, "circular.pdf");
+
+  const forMsgs = store.getMediaItemsForMessages(["ipasen:msg:1", "ipasen:msg:2"]);
+  assert.equal(forMsgs.get("ipasen:msg:1")?.length, 1);
+  assert.equal(forMsgs.get("ipasen:msg:2")?.length, 1);
+
+  store.purgeMediaItems(new Set(["ipasen:msg:1"]));
+  assert.ok(store.getMediaItem("ipasen:msg:1#att:0"));
+  assert.equal(fs.existsSync(keepFile), true);
+  assert.equal(store.getMediaItem("ipasen:msg:2#att:0"), undefined);
+  assert.equal(fs.existsSync(dropFile), false);
+});

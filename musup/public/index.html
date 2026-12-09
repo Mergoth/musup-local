@@ -147,6 +147,42 @@
               </article>
 
               <article class="panel">
+                <h2 id="ipasen-ignore-topics-heading">Ignore topics</h2>
+                <form
+                  id="ipasen-ignore-topics-form"
+                  class="ipasen-form"
+                  action="/api/sources/ipasen/settings"
+                  method="POST"
+                  aria-labelledby="ipasen-ignore-topics-heading"
+                >
+                  <label for="ipasen-ignore-topics">
+                    <span>Words or phrases to ignore</span>
+                    <textarea
+                      id="ipasen-ignore-topics"
+                      name="ignoreTopics"
+                      rows="3"
+                      aria-describedby="ipasen-ignore-topics-hint"
+                    ></textarea>
+                  </label>
+                  <p id="ipasen-ignore-topics-hint" class="muted ipasen-field-hint">
+                    One per line or comma-separated. Matches whole words or phrases in messages,
+                    notices, events and authorizations. Grades, exams, absences and signatures are
+                    never filtered.
+                  </p>
+                  <div class="form-actions">
+                    <button
+                      id="ipasen-ignore-topics-save"
+                      class="primary-button save-button"
+                      type="submit"
+                    >
+                      Save
+                    </button>
+                  </div>
+                  <p id="ipasen-ignore-topics-result" class="form-result" role="status"></p>
+                </form>
+              </article>
+
+              <article class="panel">
                 <h2>Add iPasen account</h2>
                 <form id="ipasen-add-form" class="ipasen-form">
                   <label for="ipasen-new-label">
@@ -290,20 +326,21 @@
                     <button class="secondary-button copy-to-all" type="button" data-field="model" title="Copy to all three models">⇉ copy to all</button>
                   </span>
                 </label>
-                <label class="setting-row">
-                  <span>API key</span>
+                <div class="setting-row">
+                  <label for="llm-api-key">API key</label>
                   <span class="input-with-action">
-                    <input id="llm-api-key" name="llmApiKey" type="password" autocomplete="off" />
+                    <input id="llm-api-key" name="llmApiKey" type="password" autocomplete="off" placeholder="Not set" />
+                    <button id="clear-llm-key-button" class="secondary-button clear-secret-button" type="button" aria-label="Clear Digest API key" disabled>Clear</button>
                     <button class="secondary-button copy-to-all" type="button" data-field="key" title="Copy to all three models">⇉ copy to all</button>
                   </span>
-                </label>
+                </div>
                 <div class="form-actions">
                   <button id="test-llm-button" class="secondary-button" type="button">
                     Test
                   </button>
                   <button id="save-llm-button" class="primary-button save-button" type="button">Save</button>
                 </div>
-                <p id="llm-test-result" class="form-result"></p>
+                <p id="llm-test-result" class="form-result" role="status"></p>
               </article>
             </div>
           </section>
@@ -345,10 +382,13 @@
                   </span>
                   <input id="telegram-enabled" type="checkbox" />
                 </label>
-                <label class="setting-row">
-                  <span>Bot token</span>
-                  <input id="telegram-bot-token" name="telegramBotToken" type="password" />
-                </label>
+                <div class="setting-row">
+                  <label for="telegram-bot-token">Bot token</label>
+                  <span class="input-with-action">
+                    <input id="telegram-bot-token" name="telegramBotToken" type="password" autocomplete="off" placeholder="Not set" />
+                    <button id="clear-telegram-token-button" class="secondary-button clear-secret-button" type="button" aria-label="Clear Telegram bot token" disabled>Clear</button>
+                  </span>
+                </div>
                 <label class="setting-row">
                   <span>Chat IDs</span>
                   <input id="telegram-chat-ids" name="telegramChatIds" type="text" />
@@ -361,7 +401,7 @@
                     Save
                   </button>
                 </div>
-                <p id="telegram-test-result" class="form-result"></p>
+                <p id="telegram-test-result" class="form-result" role="status"></p>
               </article>
             </div>
           </section>
@@ -489,6 +529,10 @@
               <div class="metric-row">
                 <span>iPasen source</span>
                 <strong id="source-health-ipasen">-</strong>
+              </div>
+              <div class="metric-row">
+                <span>iPasen last sync</span>
+                <strong id="ipasen-last-sync-summary">-</strong>
               </div>
             </article>
           </div>

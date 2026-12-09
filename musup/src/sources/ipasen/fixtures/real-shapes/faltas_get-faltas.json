@@ -1,0 +1,200 @@
+{
+  "params": {
+    "enrollment": "1015"
+  },
+  "body": {
+    "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONResponseImpl",
+    "success": true,
+    "message": "OK",
+    "data": [
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.commons.models.dto.SeccionDatosDTO",
+        "section": "section 920",
+        "items": [
+          {
+            "type": "J",
+            "subject": "subject 921",
+            "dateabsence": "17/09/2026",
+            "motive": "motive 922",
+            "typetext": "Justificada",
+            "section": "section 923",
+            "filename": "",
+            "codeabsence": 1237,
+            "codejustification": "codejustification 924",
+            "codemotive": 1170,
+            "canjustified": true,
+            "observation": "observation 925",
+            "url": ""
+          },
+          {
+            "type": "J",
+            "subject": "subject 926",
+            "dateabsence": "18/09/2026",
+            "motive": "motive 927",
+            "typetext": "Justificada",
+            "section": "section 928",
+            "filename": "",
+            "codeabsence": 1238,
+            "codejustification": "codejustification 929",
+            "codemotive": 1170,
+            "canjustified": true,
+            "observation": "observation 930",
+            "url": ""
+          },
+          {
+            "type": "J",
+            "subject": "",
+            "dateabsence": "19/09/2026",
+            "motive": "motive 931",
+            "typetext": "Justificada",
+            "section": "section 932",
+            "filename": "",
+            "codeabsence": 1239,
+            "codejustification": "codejustification 933",
+            "codemotive": 1170,
+            "canjustified": true,
+            "observation": "observation 934",
+            "url": ""
+          },
+          {
+            "type": "J",
+            "subject": "subject 935",
+            "dateabsence": "20/09/2026",
+            "motive": "motive 936",
+            "typetext": "Justificada",
+            "section": "section 937",
+            "filename": "",
+            "codeabsence": 1240,
+            "codejustification": "codejustification 938",
+            "codemotive": 1170,
+            "canjustified": true,
+            "observation": "observation 939",
+            "url": ""
+          },
+          {
+            "type": "J",
+            "subject": "subject 940",
+            "dateabsence": "21/09/2026",
+            "motive": "motive 941",
+            "typetext": "Justificada",
+            "section": "section 942",
+            "filename": "",
+            "codeabsence": 1241,
+            "codejustification": "codejustification 943",
+            "codemotive": 1170,
+            "canjustified": true,
+            "observation": "observation 944",
+            "url": ""
+          }
+        ]
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.commons.models.dto.SeccionDatosDTO",
+        "section": "section 945",
+        "items": [
+          {
+            "type": "J",
+            "subject": "subject 946",
+            "dateabsence": "22/09/2026",
+            "motive": "",
+            "typetext": "Justificada",
+            "section": "section 947",
+            "filename": "",
+            "codeabsence": 1242,
+            "codejustification": null,
+            "codemotive": null,
+            "canjustified": true,
+            "observation": "",
+            "url": ""
+          },
+          {
+            "type": "J",
+            "subject": "subject 948",
+            "dateabsence": "23/09/2026",
+            "motive": "",
+            "typetext": "Justificada",
+            "section": "section 949",
+            "filename": "",
+            "codeabsence": 1243,
+            "codejustification": null,
+            "codemotive": null,
+            "canjustified": true,
+            "observation": "",
+            "url": ""
+          },
+          {
+            "type": "J",
+            "subject": "subject 950",
+            "dateabsence": "24/09/2026",
+            "motive": "",
+            "typetext": "Justificada",
+            "section": "section 951",
+            "filename": "",
+            "codeabsence": 1244,
+            "codejustification": null,
+            "codemotive": null,
+            "canjustified": true,
+            "observation": "",
+            "url": ""
+          },
+          {
+            "type": "J",
+            "subject": "subject 952",
+            "dateabsence": "25/09/2026",
+            "motive": "motive 953",
+            "typetext": "Justificada",
+            "section": "section 954",
+            "filename": "",
+            "codeabsence": 1245,
+            "codejustification": "codejustification 955",
+            "codemotive": 1246,
+            "canjustified": true,
+            "observation": "observation 956",
+            "url": ""
+          },
+          {
+            "type": "J",
+            "subject": "subject 957",
+            "dateabsence": "26/09/2026",
+            "motive": "",
+            "typetext": "Justificada",
+            "section": "section 958",
+            "filename": "",
+            "codeabsence": 1247,
+            "codejustification": null,
+            "codemotive": null,
+            "canjustified": true,
+            "observation": "",
+            "url": ""
+          }
+        ]
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.commons.models.dto.SeccionDatosDTO",
+        "section": "section 959",
+        "items": [
+          {
+            "type": "R",
+            "subject": "subject 960",
+            "dateabsence": "27/09/2026",
+            "motive": "",
+            "typetext": "Retraso",
+            "section": "section 961",
+            "filename": "",
+            "codeabsence": 1248,
+            "codejustification": null,
+            "codemotive": null,
+            "canjustified": true,
+            "observation": "",
+            "url": ""
+          }
+        ]
+      }
+    ],
+    "errors": [],
+    "meta": {
+      "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONMetaImpl",
+      "version": "1.0"
+    }
+  }
+}

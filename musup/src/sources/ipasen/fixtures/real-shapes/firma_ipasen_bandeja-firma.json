@@ -1,0 +1,23 @@
+{
+  "params": {
+    "typeState": "typeState 315",
+    "page": "1051"
+  },
+  "body": {
+    "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONResponseImpl",
+    "success": true,
+    "message": "OK",
+    "data": [
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.firma.models.dto.BandejaFirmaDTO",
+        "section": "section 314",
+        "documents": []
+      }
+    ],
+    "errors": [],
+    "meta": {
+      "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONMetaImpl",
+      "version": "1.0"
+    }
+  }
+}

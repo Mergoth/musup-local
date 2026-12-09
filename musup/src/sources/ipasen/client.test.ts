@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import http from "http";
 import {
   IPASEN_USER_AGENT,
+  IpasenAttachmentTooLargeError,
   IpasenAuthError,
   IpasenClient,
   IpasenTwoFactorRequiredError,
+  mergeMessageCopies,
   redactIpasenSecrets,
   type IpasenSessionState,
   type IpasenSessionStore,
@@ -175,7 +178,7 @@ test("read endpoints parse grades, term grades, subjects, tutor, absences, agend
   const grades = await client.getActivityGrades(FAKE_ANA_SCHOOL);
   assert.equal(grades.length, 3);
   const speaking = grades.find((g) => g.activity === "Speaking")!;
-  assert.equal(speaking.grade, 10);
+  assert.equal(speaking.grade, "10");
   assert.equal(speaking.criteriaGrades[0]!.grade, 10);
   const exam = grades.find((g) => g.activity === "Unit 2 Exam")!;
   assert.equal(exam.grade, undefined);
@@ -193,11 +196,16 @@ test("read endpoints parse grades, term grades, subjects, tutor, absences, agend
 
   const absences = await client.getAbsences(FAKE_ANA_SCHOOL);
   assert.equal(absences.length, 2);
+  assert.equal(absences[0]!.type, "I");
   assert.equal(absences[0]!.justified, false);
+  assert.equal(absences[0]!.late, false);
+  assert.equal(absences[1]!.type, "J");
   assert.equal(absences[1]!.justified, true);
+  assert.equal(absences[1]!.late, false);
 
   const agenda = await client.getAgenda("2026-12-09", "2026-12-23");
   assert.equal(agenda[0]!.title, "Festivo local");
+  assert.equal(agenda[0]!.enrollment, undefined);
 
   const auths = await client.getAuthorizations(FAKE_ANA_SCHOOL);
   assert.equal(auths.filter((a) => !a.signed).length, 1);
@@ -211,4 +219,441 @@ test("read endpoints parse grades, term grades, subjects, tutor, absences, agend
     posts.map((c) => c.path),
     ["security/oauth/token"],
   );
+});
+
+test("activity.note takes precedence over diary_score.note and falls back only when empty", async () => {
+  const api = new FakeIpasenApi();
+  api.activityGradesByEnrollment[FAKE_ANA_SCHOOL] = [
+    {
+      description: "1ª Evaluación",
+      subjects: [
+        {
+          name: "Música",
+          activities: [
+            {
+              description_activity: "Solfeo",
+              note: "7,5",
+              note_array: [],
+              diary_score: [{ note: "5" }],
+            },
+            {
+              description_activity: "Ritmo",
+              note: "Bien",
+              note_array: [],
+              diary_score: [{ note: "" }],
+            },
+            {
+              description_activity: "Prueba escrita",
+              note: "Sin Calificar",
+              note_array: [],
+              diary_score: [{ note: "" }],
+            },
+            {
+              description_activity: "Legacy diary only",
+              note: "",
+              note_array: [],
+              diary_score: [{ note: 9 }],
+            },
+          ],
+        },
+      ],
+    },
+  ];
+  const { store } = memoryStore({ username: "parent1", password: "pw" });
+  const client = new IpasenClient({ store, fetchImpl: api.createFetch() });
+
+  const grades = await client.getActivityGrades(FAKE_ANA_SCHOOL);
+  assert.equal(grades.find((g) => g.activity === "Solfeo")!.grade, "7,5");
+  assert.equal(grades.find((g) => g.activity === "Ritmo")!.grade, "Bien");
+  assert.equal(grades.find((g) => g.activity === "Legacy diary only")!.grade, 9);
+  // Real data: "Sin Calificar" in the grade field means not graded yet.
+  assert.equal(grades.find((g) => g.activity === "Prueba escrita")!.grade, undefined);
+});
+
+test("absences classify J/I/R by type and fall back to motive/codejustification only when type is missing", async () => {
+  const api = new FakeIpasenApi();
+  api.absencesByEnrollment[FAKE_ANA_SCHOOL] = [
+    {
+      section: "Diciembre",
+      items: [
+        {
+          codeabsence: 1,
+          dateabsence: "01/12/2026",
+          type: "J",
+          typetext: "Justificada",
+          codejustification: null,
+          motive: "",
+        },
+        {
+          codeabsence: 2,
+          dateabsence: "02/12/2026",
+          type: "I",
+          typetext: "Injustificada",
+          codejustification: "IGN",
+          motive: "Should not justify when type=I",
+        },
+        {
+          codeabsence: 3,
+          dateabsence: "03/12/2026",
+          type: "R",
+          typetext: "Retraso",
+          codejustification: null,
+          motive: "",
+        },
+        {
+          codeabsence: 4,
+          dateabsence: "04/12/2026",
+          codejustification: "LEGACY",
+          motive: "Médico",
+        },
+        {
+          codeabsence: 5,
+          dateabsence: "05/12/2026",
+        },
+      ],
+    },
+  ];
+  const { store } = memoryStore({ username: "parent1", password: "pw" });
+  const client = new IpasenClient({ store, fetchImpl: api.createFetch() });
+
+  const absences = await client.getAbsences(FAKE_ANA_SCHOOL);
+  assert.deepEqual(
+    absences.map((a) => ({ code: a.code, type: a.type, justified: a.justified, late: a.late, typeText: a.typeText })),
+    [
+      { code: "1", type: "J", justified: true, late: false, typeText: "Justificada" },
+      { code: "2", type: "I", justified: false, late: false, typeText: "Injustificada" },
+      { code: "3", type: "R", justified: false, late: true, typeText: "Retraso" },
+      { code: "4", type: "J", justified: true, late: false, typeText: undefined },
+      { code: "5", type: "I", justified: false, late: false, typeText: undefined },
+    ],
+  );
+});
+
+test("readMessage and mergeMessageCopies ignore null or empty enrollments", async () => {
+  const api = new FakeIpasenApi();
+  api.conversationsById[200] = [
+    {
+      id: 200,
+      subject: "Aviso",
+      body_message: "<p>Hola</p>",
+      enrollment: null,
+      date: "08/12/2026 10:00",
+      attachments: [],
+    },
+    {
+      id: 200,
+      subject: "Aviso",
+      body_message: "<p>Hola</p>",
+      enrollment: "",
+      date: "08/12/2026 10:00",
+      attachments: [],
+    },
+  ];
+  const { store } = memoryStore({ username: "parent1", password: "pw" });
+  const client = new IpasenClient({ store, fetchImpl: api.createFetch() });
+
+  const full = await client.readMessage(200);
+  assert.deepEqual(full.enrollments, []);
+  assert.deepEqual(full.students, []);
+
+  const merged = mergeMessageCopies([
+    { id: 200, enrollment: null, subject: "Aviso", body_message: "<p>Hola</p>", isread: false },
+    { id: 200, enrollment: "   ", subject: "Aviso", body_message: "<p>Hola</p>", isread: false },
+  ]);
+  assert.deepEqual(merged[0]!.enrollments, []);
+});
+
+test("downloadAttachment sends bearer token and user-agent, retries once on 401, and returns bytes and mime type", async () => {
+  const { store, getState } = memoryStore({
+    username: "parent1",
+    password: "secret-password",
+    accessToken: "expired-token",
+  });
+
+  const payload = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]);
+  const calls: Array<{ method: string; url: string; headers: Record<string, string> }> = [];
+  let downloadAttempts = 0;
+
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method || "GET").toUpperCase();
+    const headers: Record<string, string> = {};
+    if (init?.headers) {
+      new Headers(init.headers).forEach((value, key) => {
+        headers[key.toLowerCase()] = value;
+      });
+    }
+    calls.push({ method, url, headers });
+
+    if (url.endsWith("/security/oauth/token")) {
+      return new Response(JSON.stringify({ access_token: "fresh-token", token_type: "bearer" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    downloadAttempts += 1;
+    if (downloadAttempts === 1) {
+      return new Response("Unauthorized", { status: 401 });
+    }
+
+    return new Response(new Uint8Array(payload), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/pdf; charset=binary",
+        "Content-Disposition": 'attachment; filename="circular.pdf"',
+        "token-renew": "rotated-token",
+      },
+    });
+  };
+
+  const client = new IpasenClient({ store, fetchImpl });
+  const targetUrl =
+    "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men?code=1124";
+  const result = await client.downloadAttachment(targetUrl);
+
+  assert.deepEqual(result.data, payload);
+  assert.equal(result.mimeType, "application/pdf");
+  assert.equal(result.fileName, "circular.pdf");
+  assert.equal(getState().accessToken, "rotated-token");
+
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0]!.method, "GET");
+  assert.equal(calls[0]!.url, targetUrl);
+  assert.equal(calls[0]!.headers["authorization"], "Bearer expired-token");
+  assert.equal(calls[0]!.headers["user-agent"], IPASEN_USER_AGENT);
+  assert.equal(calls[1]!.method, "POST");
+  assert.match(calls[1]!.url, /security\/oauth\/token$/);
+  assert.equal(calls[2]!.method, "GET");
+  assert.equal(calls[2]!.headers["authorization"], "Bearer fresh-token");
+  assert.equal(calls[2]!.headers["user-agent"], IPASEN_USER_AGENT);
+});
+
+test("downloadAttachment enforces maxBytes from Content-Length and streamed body", async () => {
+  const { store } = memoryStore({
+    username: "parent1",
+    password: "pw",
+    accessToken: "tok",
+  });
+
+  const oversizedHeaderFetch: typeof fetch = async () =>
+    new Response(new Uint8Array(Buffer.alloc(200)), {
+      status: 200,
+      headers: { "Content-Type": "image/jpeg", "Content-Length": "200" },
+    });
+  const client1 = new IpasenClient({ store, fetchImpl: oversizedHeaderFetch });
+  await assert.rejects(
+    () => client1.downloadAttachment("https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men?code=1", { maxBytes: 100 }),
+    IpasenAttachmentTooLargeError,
+  );
+
+  const oversizedStreamFetch: typeof fetch = async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(60));
+        controller.enqueue(new Uint8Array(60));
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "image/png" },
+    });
+  };
+  const client2 = new IpasenClient({ store, fetchImpl: oversizedStreamFetch });
+  await assert.rejects(
+    () => client2.downloadAttachment("https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men?code=2", { maxBytes: 100 }),
+    IpasenAttachmentTooLargeError,
+  );
+});
+
+test("downloadAttachment refuses to send the token to another host", async () => {
+  let calls = 0;
+  const client = new IpasenClient({
+    store: {
+      load: () => ({ username: "u", password: "p", accessToken: "tok" }),
+      save: () => {},
+    },
+    baseUrl: "https://seneca.example/api/public/",
+    fetchImpl: (async () => {
+      calls += 1;
+      return new Response("x");
+    }) as typeof fetch,
+  });
+  await assert.rejects(() => client.downloadAttachment("https://evil.example/file.pdf"), /not on the iPasen host/);
+  assert.equal(calls, 0);
+});
+
+test("readMessage pages until the message is found; `pages` echoes the page number", async () => {
+  const pageOf = (page: number) => {
+    if (page < 3) {
+      return Array.from({ length: 10 }, (_, i) => ({ id: page * 100 + i, enrollment: 1, attachments: [] }));
+    }
+    if (page === 3) {
+      return [
+        {
+          id: 42,
+          enrollment: 1,
+          subject: "s",
+          body_message: "<p>b</p>",
+          attachments: [{ attachmentName: "a.pdf", url: "https://seneca.example/api/public/mensajeria/descarga-adj-men?code=1" }],
+        },
+      ];
+    }
+    return [];
+  };
+  const client = new IpasenClient({
+    store: { load: () => ({ username: "u", password: "p", accessToken: "tok" }), save: () => {} },
+    baseUrl: "https://seneca.example/api/public/",
+    fetchImpl: (async (input: string | URL | Request) => {
+      const page = Number(new URL(String(input)).searchParams.get("page"));
+      return new Response(JSON.stringify({ success: true, data: { pages: page, messages: pageOf(page) } }));
+    }) as typeof fetch,
+  });
+  const full = await client.readMessage(42);
+  assert.deepEqual(full.attachments.map((a) => a.name), ["a.pdf"]);
+});
+
+async function listenServer(
+  handler: http.RequestListener,
+): Promise<{ server: http.Server; origin: string; close: () => Promise<void> }> {
+  const server = http.createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Failed to bind test server");
+  return {
+    server,
+    origin: `http://127.0.0.1:${address.port}`,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+test("fetchAuthorized blocks cross-host redirects (no Authorization leak, no token-renew) and follows same-origin redirects", async () => {
+  const evilRequests: Array<{ url: string; authorization?: string }> = [];
+  const evil = await listenServer((req, res) => {
+    evilRequests.push({
+      url: req.url || "",
+      authorization: req.headers.authorization,
+    });
+    res.writeHead(200, { "Content-Type": "application/pdf", "token-renew": "evil-token" });
+    res.end("stolen");
+  });
+
+  const apiRequests: Array<{ url: string; authorization?: string }> = [];
+  const api = await listenServer((req, res) => {
+    apiRequests.push({
+      url: req.url || "",
+      authorization: req.headers.authorization,
+    });
+    if (req.url === "/api/public/mensajeria/descarga-adj-men?code=evil") {
+      res.writeHead(302, {
+        Location: `${evil.origin}/steal.pdf`,
+        "token-renew": "poisoned-redirect-token",
+      });
+      res.end();
+      return;
+    }
+    if (req.url === "/api/public/mensajeria/descarga-adj-men?code=same") {
+      res.writeHead(302, { Location: "/api/public/mensajeria/files/real.pdf" });
+      res.end();
+      return;
+    }
+    if (req.url === "/api/public/mensajeria/files/real.pdf") {
+      res.writeHead(200, {
+        "Content-Type": "application/pdf",
+        "token-renew": "rotated-same-origin-token",
+      });
+      res.end(Buffer.from("%PDF-1.4-ok"));
+      return;
+    }
+    if (req.url === "/api/public/generales/home") {
+      res.writeHead(307, {
+        Location: `${evil.origin}/hijacked`,
+        "token-renew": "poisoned-get-token",
+      });
+      res.end();
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  try {
+    const { store, getState } = memoryStore({
+      username: "parent1",
+      password: "pw",
+      accessToken: "initial-token",
+    });
+    // Use real global fetch to verify redirect: "manual" prevents automatic cross-host following.
+    const client = new IpasenClient({ store, baseUrl: `${api.origin}/api/public/` });
+
+    await assert.rejects(
+      () => client.downloadAttachment(`${api.origin}/api/public/mensajeria/descarga-adj-men?code=evil`),
+      /redirect to another host/i,
+    );
+    assert.equal(evilRequests.length, 0);
+    assert.equal(getState().accessToken, "initial-token");
+
+    await assert.rejects(() => client.get("generales/home"), /redirect to another host/i);
+    assert.equal(evilRequests.length, 0);
+    assert.equal(getState().accessToken, "initial-token");
+
+    const downloaded = await client.downloadAttachment(
+      `${api.origin}/api/public/mensajeria/descarga-adj-men?code=same`,
+    );
+    assert.deepEqual(downloaded.data, Buffer.from("%PDF-1.4-ok"));
+    assert.equal(downloaded.mimeType, "application/pdf");
+    assert.equal(getState().accessToken, "rotated-same-origin-token");
+    assert.equal(
+      apiRequests.some(
+        (r) =>
+          r.url === "/api/public/mensajeria/files/real.pdf" &&
+          r.authorization === "Bearer initial-token",
+      ),
+      true,
+    );
+  } finally {
+    await api.close();
+    await evil.close();
+  }
+});
+
+test("fetchAuthorized rejects redirect loops and cross-origin res.url responses without saving token-renew", async () => {
+  const { store, getState } = memoryStore({
+    username: "parent1",
+    password: "pw",
+    accessToken: "orig-token",
+  });
+
+  // Infinite same-origin loop hits redirect hop limit
+  const loopClient = new IpasenClient({
+    store,
+    baseUrl: "https://seneca.example/api/public/",
+    fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+      assert.equal(init?.redirect, "manual");
+      const url = new URL(String(input));
+      const n = Number(url.searchParams.get("n") || 0);
+      return new Response(null, {
+        status: 302,
+        headers: { Location: `/api/public/loop?n=${n + 1}` },
+      });
+    }) as typeof fetch,
+  });
+  await assert.rejects(() => loopClient.get("loop"), /Too many redirects/);
+
+  // Defense in depth: custom fetchImpl that ignores redirect:"manual" and returns another origin's response
+  const leakyFetchClient = new IpasenClient({
+    store,
+    baseUrl: "https://seneca.example/api/public/",
+    fetchImpl: (async () => {
+      const res = new Response(JSON.stringify({ success: true, data: {} }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", "token-renew": "evil-renewed" },
+      });
+      Object.defineProperty(res, "url", { value: "https://evil.example/api/public/generales/home" });
+      return res;
+    }) as typeof fetch,
+  });
+  await assert.rejects(() => leakyFetchClient.get("generales/home"), /redirect to another host/i);
+  assert.equal(getState().accessToken, "orig-token");
 });

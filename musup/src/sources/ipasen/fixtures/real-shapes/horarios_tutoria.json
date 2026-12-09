@@ -1,0 +1,196 @@
+{
+  "params": {
+    "enrollment": "1015"
+  },
+  "body": {
+    "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONResponseImpl",
+    "success": true,
+    "message": "OK",
+    "data": {
+      "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.DatosTutoriaDTO",
+      "delegate": "delegate 855",
+      "matriculaDescription": "matriculaDescription 856",
+      "unity": "unity 857",
+      "centerName": "centerName 858",
+      "tutorName": "tutorName 859",
+      "activitys": [
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.ActividadDTO",
+          "day": "day 860",
+          "activity": "activity 861",
+          "time_started": "09:00",
+          "time_end": "09:00"
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.ActividadDTO",
+          "day": "day 862",
+          "activity": "activity 863",
+          "time_started": "09:00",
+          "time_end": "09:00"
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.ActividadDTO",
+          "day": "day 864",
+          "activity": "activity 865",
+          "time_started": "09:00",
+          "time_end": "09:00"
+        }
+      ],
+      "teachingTeam": [
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.EquipoDocenteDTO",
+          "shortName": "EFI",
+          "description": "description 866",
+          "teachers": "teachers 867"
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.EquipoDocenteDTO",
+          "shortName": "FYQ",
+          "description": "description 868",
+          "teachers": "teachers 869"
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.EquipoDocenteDTO",
+          "shortName": "GEH",
+          "description": "description 870",
+          "teachers": "teachers 871"
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.EquipoDocenteDTO",
+          "shortName": "ING",
+          "description": "description 872",
+          "teachers": "teachers 873"
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.EquipoDocenteDTO",
+          "shortName": "LCL",
+          "description": "description 874",
+          "teachers": "teachers 875"
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.EquipoDocenteDTO",
+          "shortName": "MAT",
+          "description": "description 876",
+          "teachers": "teachers 877"
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.EquipoDocenteDTO",
+          "shortName": "MUS",
+          "description": "description 878",
+          "teachers": "teachers 879"
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.EquipoDocenteDTO",
+          "shortName": "TYD",
+          "description": "description 880",
+          "teachers": "teachers 881"
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.EquipoDocenteDTO",
+          "shortName": "VCE",
+          "description": "description 882",
+          "teachers": "teachers 883"
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.EquipoDocenteDTO",
+          "shortName": "PRO2",
+          "description": "description 884",
+          "teachers": "teachers 885"
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.EquipoDocenteDTO",
+          "shortName": "ATEDU",
+          "description": "description 886",
+          "teachers": "teachers 887"
+        }
+      ],
+      "books": [
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.LibroDTO",
+          "idBook": "idBook 888",
+          "subject": "subject 889",
+          "title": "title 890",
+          "publisher": "publisher 891",
+          "url": "",
+          "licenseCode": "",
+          "idBookEnrollment": null
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.LibroDTO",
+          "idBook": "idBook 892",
+          "subject": "subject 893",
+          "title": "title 894",
+          "publisher": "publisher 895",
+          "url": "",
+          "licenseCode": "",
+          "idBookEnrollment": null
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.LibroDTO",
+          "idBook": "idBook 896",
+          "subject": "subject 897",
+          "title": "title 898",
+          "publisher": "publisher 899",
+          "url": "",
+          "licenseCode": "",
+          "idBookEnrollment": null
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.LibroDTO",
+          "idBook": "idBook 900",
+          "subject": "subject 901",
+          "title": "title 902",
+          "publisher": "publisher 903",
+          "url": "",
+          "licenseCode": "",
+          "idBookEnrollment": null
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.LibroDTO",
+          "idBook": "idBook 904",
+          "subject": "subject 905",
+          "title": "title 906",
+          "publisher": "publisher 907",
+          "url": "",
+          "licenseCode": "",
+          "idBookEnrollment": null
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.LibroDTO",
+          "idBook": "idBook 908",
+          "subject": "subject 909",
+          "title": "title 910",
+          "publisher": "publisher 911",
+          "url": "",
+          "licenseCode": "",
+          "idBookEnrollment": null
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.LibroDTO",
+          "idBook": "idBook 912",
+          "subject": "subject 913",
+          "title": "title 914",
+          "publisher": "publisher 915",
+          "url": "",
+          "licenseCode": "",
+          "idBookEnrollment": null
+        },
+        {
+          "@class": "es.juntadeandalucia.ced.seneca.horarios.models.dto.LibroDTO",
+          "idBook": "idBook 916",
+          "subject": "subject 917",
+          "title": "title 918",
+          "publisher": "publisher 919",
+          "url": "",
+          "licenseCode": "",
+          "idBookEnrollment": null
+        }
+      ]
+    },
+    "errors": [],
+    "meta": {
+      "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONMetaImpl",
+      "version": "1.0"
+    }
+  }
+}

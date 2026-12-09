@@ -40,10 +40,19 @@ export type SourceItem = {
 
 export type SourceHealthState = "ok" | "needs_setup" | "needs_login" | "error";
 
+export type SourceSyncStats = {
+  at: string;
+  emitted: number;
+  ignored: number;
+  ignoredByTopic: Record<string, number>;
+  merged: number;
+};
+
 export type SourceHealth = {
   state: SourceHealthState;
   detail?: string;
   lastSuccessAt?: string;
+  lastSync?: SourceSyncStats;
 };
 
 export type SourceEmit = (items: SourceItem[]) => number | void;

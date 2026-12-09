@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { getSourceConfig, setSourceConfig } from "../../db/database.js";
-import type { SourceHealthState } from "../types.js";
-import type { IpasenChild } from "./client.js";
+import type { SourceHealthState, SourceSyncStats } from "../types.js";
+import { foldText, type IpasenChild } from "./client.js";
 import {
   deleteIpasenCredentials,
   hasIpasenPassword,
@@ -11,6 +11,14 @@ import {
 } from "./credentialsStore.js";
 
 const CONFIG_KEY = "ipasen";
+const SETTINGS_KEY = "ipasen_settings";
+const LAST_SYNC_KEY = "ipasen_last_sync";
+
+export const DEFAULT_IPASEN_IGNORE_TOPICS = ["comedor", "canteen", "AMPA"] as const;
+
+export type IpasenSettings = {
+  ignoreTopics: string[];
+};
 
 export type IpasenCentreConfig = {
   enrollment: string;
@@ -44,7 +52,13 @@ export type IpasenAccountConfig = {
   lastSyncAt?: string;
 };
 
-export type PublicIpasenAccount = IpasenAccountConfig & {
+export type PublicIpasenChild = IpasenChildConfig & {
+  /** Labels of other enabled accounts that also track this child. */
+  alsoTrackedBy: string[];
+};
+
+export type PublicIpasenAccount = Omit<IpasenAccountConfig, "children"> & {
+  children: PublicIpasenChild[];
   passwordSet: boolean;
 };
 
@@ -83,7 +97,42 @@ export function getIpasenAccount(id: string): IpasenAccountConfig | undefined {
   return loadRawAccounts().find((a) => a.id === id);
 }
 
-export function toPublicIpasenAccount(account: IpasenAccountConfig): PublicIpasenAccount {
+/** Same child across accounts: a shared enrollment first, else the same folded full name. */
+export function findSameIpasenChild(
+  children: IpasenChildConfig[],
+  child: IpasenChildConfig,
+): IpasenChildConfig | undefined {
+  const enrollments = new Set(child.centres.map((c) => c.enrollment).filter(Boolean));
+  const fullname = foldText(child.fullname);
+  return (
+    children.find((c) => c.centres.some((centre) => enrollments.has(centre.enrollment))) ??
+    (fullname ? children.find((c) => foldText(c.fullname) === fullname) : undefined)
+  );
+}
+
+function trackedChildren(account: IpasenAccountConfig): IpasenChildConfig[] {
+  return account.enabled
+    ? account.children.filter((c) => c.enabled && c.centres.some((centre) => centre.enabled))
+    : [];
+}
+
+/** The child config used for labels: the first enabled account tracking the child wins. */
+export function resolveIpasenChildDisplay(
+  accounts: IpasenAccountConfig[],
+  child: IpasenChildConfig,
+): IpasenChildConfig {
+  for (const account of accounts) {
+    const match = findSameIpasenChild(trackedChildren(account), child);
+    if (match) return match;
+  }
+  return child;
+}
+
+function toPublicIpasenAccount(
+  account: IpasenAccountConfig,
+  accounts: IpasenAccountConfig[],
+): PublicIpasenAccount {
+  const others = accounts.filter((a) => a.id !== account.id);
   return {
     id: account.id,
     label: account.label,
@@ -92,6 +141,9 @@ export function toPublicIpasenAccount(account: IpasenAccountConfig): PublicIpase
     children: account.children.map((child) => ({
       ...child,
       centres: child.centres.map((centre) => ({ ...centre })),
+      alsoTrackedBy: others
+        .filter((other) => findSameIpasenChild(trackedChildren(other), child))
+        .map((other) => other.label),
     })),
     status: account.status,
     statusDetail: account.statusDetail,
@@ -103,7 +155,8 @@ export function toPublicIpasenAccount(account: IpasenAccountConfig): PublicIpase
 }
 
 export function listPublicIpasenAccounts(): PublicIpasenAccount[] {
-  return loadRawAccounts().map(toPublicIpasenAccount);
+  const accounts = loadRawAccounts();
+  return accounts.map((account) => toPublicIpasenAccount(account, accounts));
 }
 
 export function upsertIpasenAccount(input: {
@@ -172,7 +225,7 @@ export function upsertIpasenAccount(input: {
     accounts.push(next);
   }
   saveRawAccounts(accounts);
-  return toPublicIpasenAccount(next);
+  return toPublicIpasenAccount(next, accounts);
 }
 
 export function updateIpasenAccount(
@@ -264,7 +317,7 @@ export function updateIpasenAccount(
 
   accounts[index] = next;
   saveRawAccounts(accounts);
-  return toPublicIpasenAccount(next);
+  return toPublicIpasenAccount(next, accounts);
 }
 
 export function mergeDiscoveredChildren(
@@ -330,7 +383,7 @@ export function updateIpasenAccountState(
 
   accounts[index] = next;
   saveRawAccounts(accounts);
-  return toPublicIpasenAccount(next);
+  return toPublicIpasenAccount(next, accounts);
 }
 
 export function deleteIpasenAccount(id: string): boolean {
@@ -341,4 +394,79 @@ export function deleteIpasenAccount(id: string): boolean {
   saveRawAccounts(filtered);
   deleteIpasenCredentials(safeId);
   return true;
+}
+
+export function normalizeIgnoreTopics(topics: readonly string[]): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of topics) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const folded = foldText(trimmed);
+    if (!folded || seen.has(folded)) continue;
+    seen.add(folded);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+export function getIpasenSettings(): IpasenSettings {
+  const raw = getSourceConfig(SETTINGS_KEY);
+  if (!raw) {
+    return { ignoreTopics: [...DEFAULT_IPASEN_IGNORE_TOPICS] };
+  }
+  try {
+    const parsed = JSON.parse(raw) as { ignoreTopics?: unknown };
+    if (!Array.isArray(parsed.ignoreTopics)) {
+      return { ignoreTopics: [...DEFAULT_IPASEN_IGNORE_TOPICS] };
+    }
+    return {
+      ignoreTopics: parsed.ignoreTopics.filter((t): t is string => typeof t === "string"),
+    };
+  } catch {
+    return { ignoreTopics: [...DEFAULT_IPASEN_IGNORE_TOPICS] };
+  }
+}
+
+export function updateIpasenSettings(patch: { ignoreTopics?: string[] }): IpasenSettings {
+  const current = getIpasenSettings();
+  const next: IpasenSettings = {
+    ignoreTopics:
+      patch.ignoreTopics !== undefined
+        ? normalizeIgnoreTopics(patch.ignoreTopics)
+        : current.ignoreTopics,
+  };
+  setSourceConfig(SETTINGS_KEY, JSON.stringify(next));
+  return next;
+}
+
+export function getLastIpasenSyncStats(): SourceSyncStats | undefined {
+  const raw = getSourceConfig(LAST_SYNC_KEY);
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as Partial<SourceSyncStats>;
+    if (
+      typeof parsed.at !== "string" ||
+      typeof parsed.emitted !== "number" ||
+      typeof parsed.ignored !== "number" ||
+      typeof parsed.merged !== "number" ||
+      !parsed.ignoredByTopic ||
+      typeof parsed.ignoredByTopic !== "object"
+    ) {
+      return undefined;
+    }
+    return {
+      at: parsed.at,
+      emitted: parsed.emitted,
+      ignored: parsed.ignored,
+      ignoredByTopic: parsed.ignoredByTopic as Record<string, number>,
+      merged: parsed.merged,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveLastIpasenSyncStats(stats: SourceSyncStats): void {
+  setSourceConfig(LAST_SYNC_KEY, JSON.stringify(stats));
 }
