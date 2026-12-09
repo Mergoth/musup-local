@@ -103,39 +103,20 @@ test("senders are named: message senderName, then saved contact, then number", (
   assert.equal(senderLabel({ ...from("555@s.whatsapp.net", "Vlad"), fromMe: true }, lookup), "Me");
 });
 
-test("buildPrompt includes configured familyProfile, today's date, and default when empty", () => {
+test("buildPrompt includes configured ownerProfile, today's date, and default when empty", () => {
   updateSettings({
     digestTimezone: "Europe/Madrid",
-    familyProfile: {
-      members: [
-        {
-          name: "Luka",
-          role: "child",
-          age: 9,
-          school: "CEIP Los Guindos",
-          className: "4B",
-          activities: [
-            {
-              name: "Taekwondo",
-              club: "Invictus",
-              group: "youngest kids",
-              days: "Tue, Thu 18:00-19:00",
-            },
-          ],
-        },
-      ],
-      notes: "Not in AMPA.",
-    },
+    ownerProfile:
+      "Luka (9, class 4B at CEIP Los Guindos): Taekwondo at Invictus (youngest group, Tue & Thu 18:00-19:00). Not in AMPA.",
   });
   const now = new Date("2026-12-09T18:00:00.000Z");
   const digestPrompt = buildDigestPrompt([], new Date(0), now);
   assert.match(digestPrompt.system, /2026-12-09 \(Wednesday\), Europe\/Madrid/);
-  assert.match(digestPrompt.user, /Luka \(child, age 9\), class 4B at CEIP Los Guindos/);
-  assert.match(digestPrompt.user, /Taekwondo at Invictus \(group: youngest kids; days: Tue, Thu 18:00-19:00\)/);
-  assert.match(digestPrompt.user, /Household notes: Not in AMPA\./);
-  assert.match(digestPrompt.user, /"Luka", "family"/);
+  assert.match(digestPrompt.user, /Luka \(9, class 4B at CEIP Los Guindos\)/);
+  assert.match(digestPrompt.user, /Tue & Thu 18:00-19:00/);
+  assert.match(digestPrompt.user, /Not in AMPA\./);
 
-  updateSettings({ familyProfile: { members: [], notes: "" } });
+  updateSettings({ ownerProfile: "" });
   const defaultPrompt = buildPrompt([], new Date(0), now);
   assert.match(defaultPrompt, /Not described\./);
 });

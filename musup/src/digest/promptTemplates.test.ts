@@ -16,7 +16,7 @@ test("an unedited pre-media default prompt is upgraded to the new default", () =
 
   const template = getPromptTemplate();
   assert.equal(template.version, 4);
-  assert.match(template.sections.instructions, /Family profile/);
+  assert.match(template.sections.instructions, /About the reader/);
 });
 
 test("an unedited Discussed/Conclusions default prompt is upgraded to the current default", () => {
@@ -27,7 +27,7 @@ test("an unedited Discussed/Conclusions default prompt is upgraded to the curren
 
   const template = getPromptTemplate();
   assert.equal(template.version, 8);
-  assert.match(template.sections.instructions, /Family profile/);
+  assert.match(template.sections.instructions, /About the reader/);
 });
 
 test("an unedited WhatsApp-only reader default prompt upgrades to the current default", () => {
@@ -38,7 +38,7 @@ test("an unedited WhatsApp-only reader default prompt upgrades to the current de
 
   const template = getPromptTemplate();
   assert.equal(template.version, 9);
-  assert.match(template.sections.instructions, /Family profile/);
+  assert.match(template.sections.instructions, /About the reader/);
 });
 
 test("a saved custom prompt contradicting the JSON contract is upgraded", () => {
@@ -59,7 +59,7 @@ test("a saved custom prompt contradicting the JSON contract is upgraded", () => 
   const template = getPromptTemplate();
   assert.equal(template.version, 5);
   assert.doesNotMatch(template.sections.outputFormat, /output the list of topics discussed/i);
-  assert.match(template.sections.instructions, /Family profile/);
+  assert.match(template.sections.instructions, /About the reader/);
 });
 
 test("a non-contradicting edited prompt is left alone", () => {

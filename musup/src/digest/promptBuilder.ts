@@ -3,20 +3,12 @@ import type { DigestPrompt } from "./llmClient.js";
 import { getPromptTemplate } from "./promptTemplates.js";
 import { getChatName, getSettings } from "../db/database.js";
 import { config } from "../config.js";
-import {
-  formatFamilyProfileForPrompt,
-  getFamilyMemberNames,
-  type FamilyProfile,
-} from "../familyProfile.js";
 import { decodeHtmlEntities, stripDecorativePictureText } from "../textClean.js";
 
-function buildStructuredOutputContract(memberNames: string[]): string {
-  const appliesToHint =
-    memberNames.length > 0
-      ? `non-empty array chosen from ${[...memberNames, "family"].map((n) => `"${n}"`).join(", ")} — ONLY members the Family profile says it fits; never empty for an action item`
-      : 'non-empty array of family member names or ["family"] — never empty for an action item';
+const defaultOwnerProfile =
+  "Not described. Assume an ordinary member of each chat (a parent in school chats, a member or parent in club chats), not a teacher, coach, judge or organiser, unless the reader's own messages show otherwise.";
 
-  return `
+const structuredOutputContract = `
 Return only valid JSON. Do not wrap it in Markdown or code fences.
 
 Use exactly this JSON shape:
@@ -29,7 +21,7 @@ Use exactly this JSON shape:
       "actionItems": [
         {
           "requestedBy": "sender name as written, without role in brackets (e.g. 'Martín Muñoz, Manuel', not '(Dirección)'), or empty if unknown",
-          "appliesTo": ["${appliesToHint}"],
+          "appliesTo": ["non-empty array of family member names from the profile (or 'family') — ONLY members the profile says it fits; never empty for an action item"],
           "audience": "who exactly if narrower than the whole chat (e.g. '2°E, 8:30–11:30' or 'only black belts'), no outer brackets, else empty",
           "deadline": "YYYY-MM-DD of the soonest deadline or event date, or empty string if none",
           "action": "deadline/date first in natural format (e.g. 'До 11.12.2026'), then verb-first concrete action: time, place, address, amount, what to bring/do",
@@ -51,14 +43,13 @@ Use exactly this JSON shape:
 
 Rules:
 - All text values must be written in the requested summary language except proper names, sender names, chat names, and quoted titles.
-- NEVER put a request in actionItems if it targets a group, day, age or class that does not fit anyone in the Family profile. If an action item has no fitting member, do not emit it in actionItems (if the message still has relevant club/school news or a partly-relevant announcement, put that in notes with type "news" and keep the reason/topic in one short clause).
+- NEVER put a request in actionItems if it targets a group, day, age or class that does not fit anyone in the reader's profile. If an action item has no fitting member, do not emit it in actionItems (if the message still has relevant club/school news or a partly-relevant announcement, put that in notes with type "news" and keep the reason/topic in one short clause).
 - Each fact appears ONCE across ALL chats: if the same trip, payment, authorization or deadline appears in both a WhatsApp group and an iPasen chat, put it ONLY in the iPasen chat (merging any extra details) and omit it from the WhatsApp chat.
 - "notes" type "news" is for club/school announcements, published lists, schedule changes, or partly-relevant notices (always keeping who it is for and why). "notes" type "info" is for dated school events, holiday dates, and grade release dates. Merge notes of one school into at most 3–4 short lines.
 - Check [pdf] and [picture] attachment text carefully: key dates and events are often only inside PDF attachments.
 - "pictures" and "documents" may ONLY reference IDs explicitly tagged with [sendable picture id=...] or [sendable document id=...] in that chat. Use empty arrays when none are needed.
 - Omit chats that have no actionItems, no notes, and no media.
 `.trim();
-}
 
 // Bare numbers are what a chat name falls back to when WhatsApp gave nothing better.
 function isReadableName(name: string | undefined): name is string {
@@ -187,7 +178,7 @@ export function buildCompactTranscript(
 }
 
 export type BuildPromptOptions = {
-  familyProfile?: FamilyProfile;
+  ownerProfile?: string;
   summaryLanguage?: string;
   timeZone?: string;
   lookupContactName?: (jid: string) => string | undefined;
@@ -203,7 +194,8 @@ export function buildDigestPrompt(
   const settings = getSettings();
   const summaryLanguage = options.summaryLanguage ?? (settings.summaryLanguage || "Russian");
   const timeZone = options.timeZone ?? (settings.digestTimezone || config.digestTimezone);
-  const familyProfile = options.familyProfile ?? settings.familyProfile;
+  const rawProfile = options.ownerProfile ?? settings.ownerProfile;
+  const ownerProfile = rawProfile.trim() || defaultOwnerProfile;
   const lookupContact = options.lookupContactName ?? getChatName;
 
   const today = formatTodayLabel(to, timeZone);
@@ -220,18 +212,16 @@ export function buildDigestPrompt(
     systemParts.push(`Today is ${today}.`);
   }
 
-  const profileBlock = formatFamilyProfileForPrompt(familyProfile);
   const transcript = buildCompactTranscript(messages, timeZone, lookupContact);
-  const contract = buildStructuredOutputContract(getFamilyMemberNames(familyProfile));
 
   const user = [
-    profileBlock,
+    `About the reader ("Me" in the data):\n${ownerProfile}`,
     "iPasen chat names start with the child's name.",
     `Today is ${today}. Summary language: ${summaryLanguage}.`,
     `${renderSection(sections.transcriptIntro)} (times in ${timeZone}):`,
     transcript,
     "Internal structured response contract:",
-    contract,
+    structuredOutputContract,
   ]
     .filter((part) => part.trim().length > 0)
     .join("\n\n");

@@ -35,7 +35,6 @@ import {
   type LlmConnectionConfig,
   type ModelTarget,
 } from "./digest/llmClient.js";
-import { normalizeFamilyProfile } from "./familyProfile.js";
 import { testModel } from "./media/mediaModels.js";
 import {
   testTelegramConnection,
@@ -135,9 +134,7 @@ function cleanSettingsPatch(input: unknown, current: AppSettings = getSettings()
     patch.summarizationEnabled = raw.summarizationEnabled;
   }
   if (typeof raw.summaryLanguage === "string") patch.summaryLanguage = raw.summaryLanguage;
-  if (raw.familyProfile && typeof raw.familyProfile === "object") {
-    patch.familyProfile = normalizeFamilyProfile(raw.familyProfile);
-  }
+  if (typeof raw.ownerProfile === "string") patch.ownerProfile = raw.ownerProfile;
   if (typeof raw.whatsappDeliveryEnabled === "boolean") {
     patch.whatsappDeliveryEnabled = raw.whatsappDeliveryEnabled;
   }

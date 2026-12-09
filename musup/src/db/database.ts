@@ -3,19 +3,13 @@ import path from "path";
 import { fileURLToPath } from "url";
 import initSqlJs, { type Database, type SqlValue } from "sql.js";
 import { config } from "../config.js";
-import {
-  EMPTY_FAMILY_PROFILE,
-  normalizeFamilyProfile,
-  parseFamilyProfileJson,
-  type FamilyProfile,
-} from "../familyProfile.js";
 import { normalizeReasoningEffort, type ReasoningEffort } from "../digest/llmClient.js";
 
 export type AppSettings = {
   summarizationEnabled: boolean;
   summaryLanguage: string;
-  // Structured family profile (members, ages, schools, classes, clubs/activities & schedules).
-  familyProfile: FamilyProfile;
+  // Who reads the digest (family, ages, schools, classes, clubs/days); decides which requests apply.
+  ownerProfile: string;
   whatsappDeliveryEnabled: boolean;
   whatsappDeliveryChatJid: string;
   telegramEnabled: boolean;
@@ -318,13 +312,7 @@ export async function initDatabase(): Promise<void> {
 
   seedSetting("summarizationEnabled", "false");
   seedSetting("summaryLanguage", "Russian");
-  if (!hasSetting("familyProfile")) {
-    const legacyProfile = getSetting("ownerProfile")?.trim() || "";
-    const initialProfile = legacyProfile
-      ? { members: [], notes: legacyProfile }
-      : EMPTY_FAMILY_PROFILE;
-    seedSetting("familyProfile", JSON.stringify(initialProfile));
-  }
+  seedSetting("ownerProfile", "");
   seedSetting("whatsappDeliveryEnabled", "false");
   seedSetting("whatsappDeliveryChatJid", "");
   seedSetting("telegramEnabled", "false");
@@ -361,7 +349,7 @@ export function getSettings(): AppSettings {
   return {
     summarizationEnabled: getSetting("summarizationEnabled") === "true",
     summaryLanguage: getSetting("summaryLanguage") || "Russian",
-    familyProfile: parseFamilyProfileJson(getSetting("familyProfile")),
+    ownerProfile: getSetting("ownerProfile") || "",
     whatsappDeliveryEnabled: getSetting("whatsappDeliveryEnabled") === "true",
     whatsappDeliveryChatJid: getSetting("whatsappDeliveryChatJid") || "",
     telegramEnabled: getSetting("telegramEnabled") === "true",
@@ -426,8 +414,8 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   if (typeof patch.summaryLanguage === "string") {
     setSettingValue("summaryLanguage", patch.summaryLanguage);
   }
-  if (patch.familyProfile !== undefined) {
-    setSettingValue("familyProfile", JSON.stringify(normalizeFamilyProfile(patch.familyProfile)));
+  if (typeof patch.ownerProfile === "string") {
+    setSettingValue("ownerProfile", patch.ownerProfile);
   }
   if (typeof patch.whatsappDeliveryEnabled === "boolean") {
     setSettingValue("whatsappDeliveryEnabled", String(patch.whatsappDeliveryEnabled));

@@ -280,6 +280,13 @@
                   <div id="schedule-times-list" class="schedule-times-list"></div>
                   <p id="schedule-preview" class="muted"></p>
                 </div>
+                <div class="owner-profile-row">
+                  <label for="owner-profile">
+                    <strong>About you &amp; your family</strong>
+                    <small>Include kids' ages, schools, classes, clubs/groups with training days, and exclusions (e.g. AMPA) so the digest keeps only what applies to you.</small>
+                  </label>
+                  <textarea id="owner-profile" name="ownerProfile" rows="5" placeholder="Luka (9, class 4B at CEIP Los Guindos): Taekwondo at Invictus (youngest group, Tue & Thu 18:00-19:00).&#10;Agniia (class 2°E at IES Fernando de los Ríos): Wushu at Club Andaluz de Wushu.&#10;Not in AMPA."></textarea>
+                </div>
                 <div class="digest-language-row">
                   <label class="setting-row">
                     <span>Language</span>
@@ -350,44 +357,6 @@
                 <p id="llm-test-result" class="form-result" role="status"></p>
               </article>
             </div>
-          </section>
-
-          <section class="config-section">
-            <div class="section-heading">
-              <h2 id="family-profile-heading">Family profile</h2>
-            </div>
-            <article class="panel">
-              <form
-                id="family-profile-form"
-                class="family-profile-form"
-                action="/api/settings"
-                method="POST"
-                aria-labelledby="family-profile-heading"
-              >
-                <p class="muted family-profile-intro">
-                  Add each family member with their age, school, class, and clubs or activities (including groups and training days). The digest uses this to keep only actions that apply to your family.
-                </p>
-                <div id="family-members-list" class="family-members-list"></div>
-                <div class="family-notes-field">
-                  <label for="family-profile-notes">Household notes (exclusions, preferences)</label>
-                  <textarea
-                    id="family-profile-notes"
-                    name="familyNotes"
-                    rows="2"
-                    placeholder="Not in AMPA, do not include AMPA activities."
-                  ></textarea>
-                </div>
-                <div class="form-actions family-form-actions">
-                  <button id="add-family-member-button" class="secondary-button" type="button">
-                    + Add member
-                  </button>
-                  <button id="save-family-profile-button" class="primary-button save-button" type="submit">
-                    Save family profile
-                  </button>
-                </div>
-                <p id="family-profile-result" class="form-result" role="status"></p>
-              </form>
-            </article>
           </section>
 
           <section class="config-section">
