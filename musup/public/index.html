@@ -147,6 +147,42 @@
               </article>
 
               <article class="panel">
+                <h2 id="ipasen-ignore-topics-heading">Ignore topics</h2>
+                <form
+                  id="ipasen-ignore-topics-form"
+                  class="ipasen-form"
+                  action="/api/sources/ipasen/settings"
+                  method="POST"
+                  aria-labelledby="ipasen-ignore-topics-heading"
+                >
+                  <label for="ipasen-ignore-topics">
+                    <span>Words or phrases to ignore</span>
+                    <textarea
+                      id="ipasen-ignore-topics"
+                      name="ignoreTopics"
+                      rows="3"
+                      aria-describedby="ipasen-ignore-topics-hint"
+                    ></textarea>
+                  </label>
+                  <p id="ipasen-ignore-topics-hint" class="muted ipasen-field-hint">
+                    One per line or comma-separated. Matches whole words or phrases in messages,
+                    notices, events and authorizations. Grades, exams, absences and signatures are
+                    never filtered.
+                  </p>
+                  <div class="form-actions">
+                    <button
+                      id="ipasen-ignore-topics-save"
+                      class="primary-button save-button"
+                      type="submit"
+                    >
+                      Save
+                    </button>
+                  </div>
+                  <p id="ipasen-ignore-topics-result" class="form-result" role="status"></p>
+                </form>
+              </article>
+
+              <article class="panel">
                 <h2>Add iPasen account</h2>
                 <form id="ipasen-add-form" class="ipasen-form">
                   <label for="ipasen-new-label">
@@ -493,6 +529,10 @@
               <div class="metric-row">
                 <span>iPasen source</span>
                 <strong id="source-health-ipasen">-</strong>
+              </div>
+              <div class="metric-row">
+                <span>iPasen last sync</span>
+                <strong id="ipasen-last-sync-summary">-</strong>
               </div>
             </article>
           </div>

@@ -3,6 +3,7 @@ const state = {
   settings: null,
   chats: [],
   ipasenAccounts: [],
+  ipasenSettings: null,
   ipasenHealth: null,
   events: [],
   summaries: [],
@@ -172,6 +173,7 @@ function renderStatus() {
   $("#source-health-ipasen").textContent = sources.ipasen
     ? `${sources.ipasen.state}${sources.ipasen.detail ? ` · ${sources.ipasen.detail}` : ""}`
     : "needs_setup";
+  $("#ipasen-last-sync-summary").textContent = formatIpasenSyncCounts(sources.ipasen?.lastSync);
   $("#monitor-chat-total").textContent = chatStats.total ?? 0;
   $("#monitor-chat-subscribed").textContent = chatStats.subscribed ?? 0;
   $("#monitor-chat-types").textContent =
@@ -748,6 +750,7 @@ async function refreshAll() {
   state.settings = settings;
   state.chats = chats.chats || [];
   state.ipasenAccounts = ipasen.accounts || [];
+  state.ipasenSettings = ipasen.settings || null;
   state.ipasenHealth = ipasen.health || null;
   state.events = events.events || [];
   state.summaries = summaries.summaries || [];
@@ -778,6 +781,28 @@ function sourceHealthLabel(healthState) {
   return "Not configured";
 }
 
+function formatIpasenSyncCounts(lastSync) {
+  if (!lastSync) return "-";
+  const ignored = Number(lastSync.ignored || 0);
+  const merged = Number(lastSync.merged || 0);
+  const breakdown = Object.entries(lastSync.ignoredByTopic || {})
+    .filter(([, count]) => Number(count) > 0)
+    .sort((a, b) => Number(b[1]) - Number(a[1]) || a[0].localeCompare(b[0]))
+    .map(([topic, count]) => `${topic} ${count}`)
+    .join(", ");
+  const ignoredText = `${ignored} ${ignored === 1 ? "item" : "items"} ignored${
+    breakdown ? ` (${breakdown})` : ""
+  }`;
+  return `${ignoredText}, ${merged} merged`;
+}
+
+function parseIgnoreTopicsInput(raw) {
+  return String(raw || "")
+    .split(/[\r\n,]+/)
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
 function renderIpasen() {
   const health = state.ipasenHealth || state.status?.sources?.ipasen || { state: "needs_setup" };
   const pill = $("#ipasen-health-pill");
@@ -789,6 +814,12 @@ function renderIpasen() {
   $("#ipasen-last-sync").textContent = health.lastSuccessAt
     ? relativeTime(health.lastSuccessAt)
     : "-";
+
+  const topicsInput = $("#ipasen-ignore-topics");
+  const topicsSave = $("#ipasen-ignore-topics-save");
+  if (topicsInput && state.ipasenSettings && !topicsSave?.classList.contains("dirty")) {
+    topicsInput.value = (state.ipasenSettings.ignoreTopics || []).join("\n");
+  }
 
   const list = $("#ipasen-accounts-list");
   list.innerHTML = "";
@@ -1106,6 +1137,7 @@ wireDirtyState(
   ],
   "#save-prompt-button",
 );
+wireDirtyState(["#ipasen-ignore-topics"], "#ipasen-ignore-topics-save");
 
 async function saveToggleSetting(
   inputSelector,
@@ -1563,6 +1595,37 @@ $("#chats-list").addEventListener("click", async (event) => {
   }
 });
 
+$("#ipasen-ignore-topics-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $("#ipasen-ignore-topics-save");
+  const result = $("#ipasen-ignore-topics-result");
+  const ignoreTopics = parseIgnoreTopicsInput($("#ipasen-ignore-topics").value);
+
+  button.disabled = true;
+  result.className = "form-result";
+  result.textContent = "Saving...";
+
+  try {
+    const saved = await api("/api/sources/ipasen/settings", {
+      method: "PUT",
+      body: JSON.stringify({ ignoreTopics }),
+    });
+    state.ipasenSettings = saved;
+    setSaveDirty("#ipasen-ignore-topics-save", false);
+    $("#ipasen-ignore-topics").value = (saved.ignoreTopics || []).join("\n");
+    result.textContent =
+      saved.ignoreTopics.length > 0
+        ? `Saved ${saved.ignoreTopics.length} ignore topic(s).`
+        : "Saved (no topics ignored).";
+    await refreshAll();
+  } catch (err) {
+    result.className = "form-result error-text";
+    result.textContent = err instanceof Error ? err.message : String(err);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 $("#ipasen-add-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = $("#ipasen-add-submit");
@@ -1732,7 +1795,7 @@ $("#ipasen-accounts-list").addEventListener("click", async (event) => {
       );
       if (refreshedOut) {
         refreshedOut.className = "form-result";
-        refreshedOut.textContent = `Synced: ${res.collected || 0} new item(s) collected.`;
+        refreshedOut.textContent = `Synced: ${res.collected || 0} new item(s), ${formatIpasenSyncCounts(res)}.`;
       }
     } catch (err) {
       if (out) {

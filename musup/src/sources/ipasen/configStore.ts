@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { getSourceConfig, setSourceConfig } from "../../db/database.js";
-import type { SourceHealthState } from "../types.js";
+import type { SourceHealthState, SourceSyncStats } from "../types.js";
 import { foldText, type IpasenChild } from "./client.js";
 import {
   deleteIpasenCredentials,
@@ -11,6 +11,14 @@ import {
 } from "./credentialsStore.js";
 
 const CONFIG_KEY = "ipasen";
+const SETTINGS_KEY = "ipasen_settings";
+const LAST_SYNC_KEY = "ipasen_last_sync";
+
+export const DEFAULT_IPASEN_IGNORE_TOPICS = ["comedor", "canteen", "AMPA"] as const;
+
+export type IpasenSettings = {
+  ignoreTopics: string[];
+};
 
 export type IpasenCentreConfig = {
   enrollment: string;
@@ -386,4 +394,79 @@ export function deleteIpasenAccount(id: string): boolean {
   saveRawAccounts(filtered);
   deleteIpasenCredentials(safeId);
   return true;
+}
+
+export function normalizeIgnoreTopics(topics: readonly string[]): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of topics) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const folded = foldText(trimmed);
+    if (!folded || seen.has(folded)) continue;
+    seen.add(folded);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+export function getIpasenSettings(): IpasenSettings {
+  const raw = getSourceConfig(SETTINGS_KEY);
+  if (!raw) {
+    return { ignoreTopics: [...DEFAULT_IPASEN_IGNORE_TOPICS] };
+  }
+  try {
+    const parsed = JSON.parse(raw) as { ignoreTopics?: unknown };
+    if (!Array.isArray(parsed.ignoreTopics)) {
+      return { ignoreTopics: [...DEFAULT_IPASEN_IGNORE_TOPICS] };
+    }
+    return {
+      ignoreTopics: parsed.ignoreTopics.filter((t): t is string => typeof t === "string"),
+    };
+  } catch {
+    return { ignoreTopics: [...DEFAULT_IPASEN_IGNORE_TOPICS] };
+  }
+}
+
+export function updateIpasenSettings(patch: { ignoreTopics?: string[] }): IpasenSettings {
+  const current = getIpasenSettings();
+  const next: IpasenSettings = {
+    ignoreTopics:
+      patch.ignoreTopics !== undefined
+        ? normalizeIgnoreTopics(patch.ignoreTopics)
+        : current.ignoreTopics,
+  };
+  setSourceConfig(SETTINGS_KEY, JSON.stringify(next));
+  return next;
+}
+
+export function getLastIpasenSyncStats(): SourceSyncStats | undefined {
+  const raw = getSourceConfig(LAST_SYNC_KEY);
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as Partial<SourceSyncStats>;
+    if (
+      typeof parsed.at !== "string" ||
+      typeof parsed.emitted !== "number" ||
+      typeof parsed.ignored !== "number" ||
+      typeof parsed.merged !== "number" ||
+      !parsed.ignoredByTopic ||
+      typeof parsed.ignoredByTopic !== "object"
+    ) {
+      return undefined;
+    }
+    return {
+      at: parsed.at,
+      emitted: parsed.emitted,
+      ignored: parsed.ignored,
+      ignoredByTopic: parsed.ignoredByTopic as Record<string, number>,
+      merged: parsed.merged,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveLastIpasenSyncStats(stats: SourceSyncStats): void {
+  setSourceConfig(LAST_SYNC_KEY, JSON.stringify(stats));
 }

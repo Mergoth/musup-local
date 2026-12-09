@@ -28,16 +28,19 @@ const {
 const {
   collectIpasenAccount,
   connectIpasenAccount,
+  getIpasenSourceHealth,
   ipasenSource,
   resetIpasenClientFactory,
   setIpasenClientFactory,
 } = await import("./collector.js");
 const {
+  DEFAULT_IPASEN_IGNORE_TOPICS,
   deleteIpasenAccount,
   getIpasenAccount,
   listIpasenAccounts,
   listPublicIpasenAccounts,
   updateIpasenAccount,
+  updateIpasenSettings,
   upsertIpasenAccount,
 } = await import("./configStore.js");
 const { createFileSessionStore, writeIpasenCredentials } = await import("./credentialsStore.js");
@@ -1398,4 +1401,491 @@ test("failed attachment download does not block the message and is retried on th
   });
   assert.equal(prompts.length, 1);
   assert.match(prompts[0]!, /📎 broken\.pdf/);
+});
+
+test("ignore topics filter drops accented/cased free-text matches, respects word boundaries, keeps structured kinds, and marks dropped items seen", async () => {
+  await setupFreshAccount();
+  const todayStr = formatSpanishDate(fakeApi.today);
+  const threeDaysAheadStr = formatSpanishDate(addUtcDays(fakeApi.today, 3));
+  const baseDownload = "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men";
+
+  fakeApi.attachmentsByCode["6011"] = {
+    data: buildMinimalTextPdf("Menu semanal"),
+    mimeType: "application/pdf",
+    fileName: "menu.pdf",
+  };
+  fakeApi.messagesPages[1]!.push(
+    {
+      id: 601,
+      id_message: 6010,
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      isread: false,
+      sender: "Secretaría",
+      subject: "Menú Cómedor escolar",
+      body_message: "<p>Adjuntamos el menú del mes.</p>",
+      date: `${todayStr} 09:00`,
+      has_adj: true,
+    },
+    {
+      id: 602,
+      id_message: 6020,
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      isread: false,
+      sender: "COMEDOR CEIP",
+      subject: "Aviso horario",
+      body_message: "<p>Cambio puntual de turno de recogida.</p>",
+      date: `${todayStr} 09:15`,
+      has_adj: false,
+    },
+    {
+      id: 603,
+      id_message: 6030,
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      isread: false,
+      sender: "Tutora",
+      subject: "Taller de manualidades",
+      body_message: "<p>Traed una lámpara pequeña de mano para el experimento.</p>",
+      date: `${todayStr} 09:30`,
+      has_adj: false,
+    },
+  );
+  fakeApi.conversationsById[601] = [
+    {
+      id: 601,
+      subject: "Menú Cómedor escolar",
+      body_message: "<p>Adjuntamos el menú del mes.</p>",
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      date: `${todayStr} 09:00`,
+      hasAttachment: true,
+      attachments: [
+        { id: 6011, attachmentName: "menu.pdf", url: `${baseDownload}?code=6011`, type: "pdf" },
+      ],
+    },
+  ];
+  fakeApi.homeProcesses.push({
+    id: "N_AMPA",
+    title: "Asamblea general",
+    date: todayStr,
+    detail: "<p>Convocatoria anual del AMPA en el salón de actos.</p>",
+  });
+  fakeApi.agendaEvents.push({
+    initdate: threeDaysAheadStr,
+    endDate: threeDaysAheadStr,
+    title: "Reunión AMPA",
+    enrollment: "",
+    category: "Centro",
+  });
+  fakeApi.authorizationsByEnrollment[FAKE_ANA_SCHOOL]!.push({
+    aluatprotut: "AUT_COMEDOR",
+    motive: "Uso del comedor en junio",
+    signature: false,
+    signaturePeriod: `${todayStr} - ${threeDaysAheadStr}`,
+    hasAmount: true,
+  });
+
+  // Structured items mentioning ignored words must NEVER be dropped.
+  (fakeApi.activityGradesByEnrollment[FAKE_ANA_SCHOOL]![0]!.subjects as any[]).push({
+    name: "Comedor",
+    activities: [
+      {
+        description_activity: "Evaluación comedor AMPA",
+        start_date: todayStr,
+        professor: "Tutora",
+        note: "9",
+        note_array: [],
+        diary_score: [{ delivery_date: todayStr, note: "" }],
+      },
+      {
+        description_activity: "Examen comedor",
+        start_date: threeDaysAheadStr,
+        professor: "Tutora",
+        note_array: [],
+        diary_score: [{ note: "" }],
+      },
+    ],
+  });
+  (fakeApi.absencesByEnrollment[FAKE_ANA_SCHOOL]![0]!.items as any[]).push({
+    codeabsence: 1099,
+    dateabsence: todayStr,
+    type: "I",
+    typetext: "Injustificada",
+    canjustified: true,
+    codejustification: null,
+    motive: "",
+    section: "12:00 - 13:00",
+    subject: "Comedor",
+  });
+  fakeApi.pendingSignatures.push({
+    id: 999,
+    description: "Documento AMPA comedor",
+    sendBy: "AMPA",
+    date: todayStr,
+  });
+
+  const { emitSourceItems } = await import("../registry.js");
+  const account = getIpasenAccount(accountId)!;
+  const items = await collectIpasenAccount(account, {
+    now: fakeApi.today,
+    emit: (emitted) => {
+      emitSourceItems(emitted);
+    },
+  });
+
+  // Ignored free-text items never reach returned items, store, or attachment downloads.
+  assert.equal(items.some((i) => i.id === "ipasen:msg:601"), false);
+  assert.equal(items.some((i) => i.id === "ipasen:msg:602"), false);
+  assert.equal(items.some((i) => i.id === "ipasen:notice:N_AMPA"), false);
+  assert.equal(items.some((i) => i.text.includes("Reunión AMPA")), false);
+  assert.equal(items.some((i) => i.text.includes("Uso del comedor")), false);
+
+  const stored = loadMessages(0, Number.MAX_SAFE_INTEGER);
+  assert.equal(stored.some((m) => m.messageId === "ipasen:msg:601"), false);
+  assert.equal(stored.some((m) => m.messageId === "ipasen:notice:N_AMPA"), false);
+  assert.equal(getMediaItemsByParent("ipasen:msg:601").length, 0);
+  assert.equal(
+    fakeApi.calls.some((c) => c.path === "mensajeria/descarga-adj-men" && c.params.code === "6011"),
+    false,
+  );
+
+  // "lámpara" is NOT matched by "AMPA".
+  assert.ok(items.some((i) => i.id === "ipasen:msg:603" && i.text.includes("lámpara")));
+
+  // Grades, activities, absences, and signatures mentioning "comedor"/"AMPA" are ALL kept.
+  assert.ok(items.some((i) => i.kind === "grade" && i.text.includes("Evaluación comedor AMPA")));
+  assert.ok(items.some((i) => i.kind === "activity" && i.text.includes("Examen comedor")));
+  assert.ok(items.some((i) => i.kind === "absence" && i.text.includes("Comedor")));
+  assert.ok(items.some((i) => i.kind === "signature" && i.text.includes("Documento AMPA comedor")));
+
+  // Counts and event recorded on the run.
+  const lastSync = getIpasenSourceHealth().lastSync;
+  assert.ok(lastSync);
+  assert.equal(lastSync.ignored, 5);
+  assert.deepEqual(lastSync.ignoredByTopic, { comedor: 3, AMPA: 2 });
+  assert.equal(lastSync.merged, 0);
+
+  const syncEvent = listEvents(10).find((e) => e.type === "ipasen.sync");
+  assert.ok(syncEvent);
+  assert.match(syncEvent.message, /5 items ignored \(comedor 3, AMPA 2\), 0 merged/);
+
+  // Second sync does not re-evaluate or re-count already-dropped items.
+  const secondItems = await collectIpasenAccount(account, { now: fakeApi.today });
+  assert.equal(secondItems.length, 0);
+  assert.equal(getIpasenSourceHealth().lastSync?.ignored, 0);
+  assert.deepEqual(getIpasenSourceHealth().lastSync?.ignoredByTopic, {});
+});
+
+test("content dedupe collapses duplicates across children, attachments, message+notice, and keeps distinct texts", async () => {
+  await setupFreshAccount();
+  const todayStr = formatSpanishDate(fakeApi.today);
+  const baseDownload = "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men";
+
+  fakeApi.attachmentsByCode["7011"] = {
+    data: buildMinimalTextPdf("Programa fiesta"),
+    mimeType: "application/pdf",
+    fileName: "programa.pdf",
+  };
+  fakeApi.attachmentsByCode["7012"] = {
+    data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]),
+    mimeType: "image/jpeg",
+    fileName: "cartel.jpg",
+  };
+  fakeApi.attachmentsByCode["7021"] = {
+    data: buildMinimalTextPdf("Programa fiesta copia"),
+    mimeType: "application/pdf",
+    fileName: "programa.pdf",
+  };
+  fakeApi.attachmentsByCode["7022"] = {
+    data: buildMinimalTextPdf("Mapa accesos"),
+    mimeType: "application/pdf",
+    fileName: "mapa.pdf",
+  };
+
+  fakeApi.messagesPages[1]!.push(
+    // Same circular sent as two separate message IDs (one per child) with accent/HTML/punctuation differences.
+    {
+      id: 701,
+      id_message: 7010,
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      isread: false,
+      sender: "Dirección",
+      subject: "Fiesta de otoño",
+      body_message:
+        "<p>¡Familias! El próximo viernes celebraremos la fiesta de otoño en el patio.</p>",
+      date: `${todayStr} 10:00`,
+      has_adj: true,
+    },
+    {
+      id: 702,
+      id_message: 7020,
+      enrollment: Number(FAKE_PABLO_SCHOOL),
+      isread: false,
+      sender: "Dirección",
+      subject: "Circular fiesta",
+      body_message:
+        "<div>Familias: El proximo viernes celebraremos la fiesta de otono en el patio!</div>",
+      date: `${todayStr} 10:05`,
+      has_adj: true,
+    },
+    // Same text as home notice N_DUP below.
+    {
+      id: 703,
+      id_message: 7030,
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      isread: false,
+      sender: "Tutora",
+      subject: "Ropa deportiva",
+      body_message:
+        "<p>Os recordamos que el jueves deben traer ropa cómoda para la actividad deportiva.</p>",
+      date: `${todayStr} 11:00`,
+      has_adj: false,
+    },
+    // Different texts must NOT be merged.
+    {
+      id: 704,
+      id_message: 7040,
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      isread: false,
+      sender: "Tutora",
+      subject: "Aviso",
+      body_message: "<p>El lunes haremos taller de lectura en la biblioteca del colegio.</p>",
+      date: `${todayStr} 12:00`,
+      has_adj: false,
+    },
+    {
+      id: 705,
+      id_message: 7050,
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      isread: false,
+      sender: "Tutora",
+      subject: "Aviso",
+      body_message: "<p>El miércoles visitaremos el jardín botánico con toda la clase.</p>",
+      date: `${todayStr} 12:05`,
+      has_adj: false,
+    },
+    // Short generic bodies with different subjects must NOT be merged.
+    {
+      id: 706,
+      id_message: 7060,
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      isread: false,
+      sender: "Secretaría",
+      subject: "Circular A",
+      body_message: "Ver adjunto",
+      date: `${todayStr} 13:00`,
+      has_adj: false,
+    },
+    {
+      id: 707,
+      id_message: 7070,
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      isread: false,
+      sender: "Secretaría",
+      subject: "Circular B",
+      body_message: "Ver adjunto",
+      date: `${todayStr} 13:05`,
+      has_adj: false,
+    },
+  );
+
+  fakeApi.conversationsById[701] = [
+    {
+      id: 701,
+      subject: "Fiesta de otoño",
+      body_message:
+        "<p>¡Familias! El próximo viernes celebraremos la fiesta de otoño en el patio.</p>",
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      date: `${todayStr} 10:00`,
+      hasAttachment: true,
+      attachments: [
+        { id: 7011, attachmentName: "programa.pdf", url: `${baseDownload}?code=7011`, type: "pdf" },
+        { id: 7012, attachmentName: "cartel.jpg", url: `${baseDownload}?code=7012`, type: "jpg" },
+      ],
+    },
+  ];
+  fakeApi.conversationsById[702] = [
+    {
+      id: 702,
+      subject: "Circular fiesta",
+      body_message:
+        "<div>Familias: El proximo viernes celebraremos la fiesta de otono en el patio!</div>",
+      enrollment: Number(FAKE_PABLO_SCHOOL),
+      date: `${todayStr} 10:05`,
+      hasAttachment: true,
+      attachments: [
+        { id: 7021, attachmentName: "programa.pdf", url: `${baseDownload}?code=7021`, type: "pdf" },
+        { id: 7022, attachmentName: "mapa.pdf", url: `${baseDownload}?code=7022`, type: "pdf" },
+      ],
+    },
+  ];
+
+  fakeApi.homeProcesses.push({
+    id: "N_DUP",
+    title: "Actividad deportiva",
+    date: todayStr,
+    detail: "Os recordamos que el jueves deben traer ropa comoda para la actividad deportiva",
+  });
+
+  const account = getIpasenAccount(accountId)!;
+  const items = await collectIpasenAccount(account, { now: fakeApi.today });
+
+  // Fiesta circular collapsed to ONE item naming both children with deduplicated attachments.
+  const fiestaItems = items.filter((i) => i.text.toLowerCase().includes("fiesta de oto"));
+  assert.equal(fiestaItems.length, 1);
+  assert.equal(fiestaItems[0]!.threadId, "ipasen:shared:ana prueba+pablo prueba");
+  assert.equal(fiestaItems[0]!.threadLabel, "Ana & Pablo (iPasen)");
+  assert.deepEqual(
+    fiestaItems[0]!.attachments?.map((a) => a.name),
+    ["programa.pdf", "cartel.jpg", "mapa.pdf"],
+  );
+  assert.match(fiestaItems[0]!.text, /📎 programa\.pdf, cartel\.jpg, mapa\.pdf/);
+  const fiestaMedia = getMediaItemsByParent(fiestaItems[0]!.id);
+  assert.deepEqual(
+    fiestaMedia.map((m) => m.fileName).sort(),
+    ["cartel.jpg", "mapa.pdf", "programa.pdf"],
+  );
+
+  // Message #703 + notice N_DUP collapsed to ONE item (preferring message).
+  const sportItems = items.filter((i) => i.text.toLowerCase().includes("ropa c"));
+  assert.equal(sportItems.length, 1);
+  assert.equal(sportItems[0]!.kind, "message");
+  assert.equal(sportItems[0]!.threadLabel, "Ana · CEIP Test (iPasen)");
+
+  // Distinct texts and distinct short items were NOT merged.
+  assert.ok(items.some((i) => i.id === "ipasen:msg:704"));
+  assert.ok(items.some((i) => i.id === "ipasen:msg:705"));
+  assert.ok(items.some((i) => i.id === "ipasen:msg:706"));
+  assert.ok(items.some((i) => i.id === "ipasen:msg:707"));
+
+  assert.equal(getIpasenSourceHealth().lastSync?.merged, 2);
+});
+
+test("content dedupe drops repeats within 14 days, allows repeats after 14 days, and aggregates across parent accounts", async () => {
+  const mumId = await setupFreshAccount();
+  const day0 = fakeApi.today;
+  const day5 = addUtcDays(day0, 5);
+  const day15 = addUtcDays(day0, 15);
+  const day0Str = formatSpanishDate(day0);
+  const day5Str = formatSpanishDate(day5);
+  const day15Str = formatSpanishDate(day15);
+
+  fakeApi.messagesPages[1]!.push({
+    id: 801,
+    id_message: 8010,
+    enrollment: Number(FAKE_ANA_SCHOOL),
+    isread: false,
+    sender: "Dirección",
+    subject: "Robótica",
+    body_message: "<p>Mañana habrá taller de robótica para todo el ciclo de primaria.</p>",
+    date: `${day0Str} 10:00`,
+    has_adj: false,
+  });
+
+  const account = getIpasenAccount(mumId)!;
+  const run1 = await collectIpasenAccount(account, { now: day0 });
+  assert.equal(run1.filter((i) => i.text.includes("robótica")).length, 1);
+  assert.equal(getIpasenSourceHealth().lastSync?.merged, 0);
+
+  // Day 5 (within 14-day window): same circular arrives with a new message id AND as a notice -> both dropped & counted.
+  fakeApi.messagesPages[1]!.push({
+    id: 802,
+    id_message: 8020,
+    enrollment: Number(FAKE_PABLO_SCHOOL),
+    isread: false,
+    sender: "Dirección",
+    subject: "Recordatorio robótica",
+    body_message: "Manana habra taller de robotica para todo el ciclo de primaria!",
+    date: `${day5Str} 09:00`,
+    has_adj: false,
+  });
+  fakeApi.homeProcesses.push({
+    id: "N_ROBOT",
+    title: "Taller robótica",
+    date: day5Str,
+    detail: "<p>Mañana habrá taller de robótica para todo el ciclo de primaria.</p>",
+  });
+
+  const run2 = await collectIpasenAccount(account, { now: day5 });
+  assert.equal(run2.length, 0);
+  assert.equal(getIpasenSourceHealth().lastSync?.merged, 2);
+
+  // Repeating immediately on day 5 does not re-count already-seen copies.
+  const run2b = await collectIpasenAccount(account, { now: day5 });
+  assert.equal(run2b.length, 0);
+  assert.equal(getIpasenSourceHealth().lastSync?.merged, 0);
+
+  // Day 15 (outside 14-day window): a fresh copy is emitted again.
+  fakeApi.messagesPages[1]!.push({
+    id: 803,
+    id_message: 8030,
+    enrollment: Number(FAKE_ANA_SCHOOL),
+    isread: false,
+    sender: "Dirección",
+    subject: "Robótica nuevo ciclo",
+    body_message: "<p>Mañana habrá taller de robótica para todo el ciclo de primaria.</p>",
+    date: `${day15Str} 10:00`,
+    has_adj: false,
+  });
+  const run3 = await collectIpasenAccount(account, { now: day15 });
+  assert.equal(run3.length, 1);
+  assert.equal(run3[0]!.id, "ipasen:msg:803");
+  assert.equal(getIpasenSourceHealth().lastSync?.merged, 0);
+
+  // Multi-account ipasenSource.collect aggregates ignored & merged counts across both parent accounts.
+  try {
+    updateIpasenSettings({ ignoreTopics: [...DEFAULT_IPASEN_IGNORE_TOPICS] });
+    await setupFreshAccount();
+    const { dadApi } = await setupSecondAccount();
+    const tStr = formatSpanishDate(fakeApi.today);
+    fakeApi.messagesPages[1]!.push(
+      {
+        id: 810,
+        id_message: 8100,
+        enrollment: Number(FAKE_ANA_SCHOOL),
+        isread: false,
+        sender: "Secretaría",
+        subject: "Comedor semanal",
+        body_message: "<p>Menú disponible esta semana.</p>",
+        date: `${tStr} 10:00`,
+        has_adj: false,
+      },
+      {
+        id: 811,
+        id_message: 8110,
+        enrollment: Number(FAKE_ANA_SCHOOL),
+        isread: false,
+        sender: "Dirección",
+        subject: "Vacaciones de invierno",
+        body_message: "<p>Las vacaciones escolares comenzarán el lunes veintidós de diciembre.</p>",
+        date: `${tStr} 10:15`,
+        has_adj: false,
+      },
+    );
+    // Dad receives the same circular under a different message ID.
+    dadApi.messagesPages[1]!.push({
+      id: 812,
+      id_message: 8120,
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      isread: false,
+      sender: "Dirección",
+      subject: "Vacaciones de invierno",
+      body_message: "<p>Las vacaciones escolares comenzaran el lunes veintidos de diciembre!</p>",
+      date: `${tStr} 10:15`,
+      has_adj: false,
+    });
+
+    const emitted: string[] = [];
+    await ipasenSource.collect((batch) => {
+      for (const item of batch) emitted.push(item.text);
+    });
+    assert.equal(emitted.filter((text) => text.includes("vacaciones escolares")).length, 1);
+    assert.equal(emitted.some((text) => text.toLowerCase().includes("comedor")), false);
+
+    const agg = getIpasenSourceHealth().lastSync;
+    assert.ok(agg);
+    assert.equal(agg.ignored, 1);
+    assert.deepEqual(agg.ignoredByTopic, { comedor: 1 });
+    assert.equal(agg.merged, 1);
+  } finally {
+    updateIpasenSettings({ ignoreTopics: [...DEFAULT_IPASEN_IGNORE_TOPICS] });
+  }
 });

@@ -12,7 +12,13 @@ const { createServer } = await import("../../server.js");
 const { registerSources } = await import("../registry.js");
 const { whatsappSource } = await import("../whatsapp/whatsappSource.js");
 const { IpasenClient } = await import("./client.js");
-const { FakeIpasenApi, FAKE_ANA_CONSERVATORIO, FAKE_ANA_SCHOOL } = await import("./fakeApi.js");
+const {
+  FakeIpasenApi,
+  FAKE_ANA_CONSERVATORIO,
+  FAKE_ANA_SCHOOL,
+  FAKE_PABLO_SCHOOL,
+  formatSpanishDate,
+} = await import("./fakeApi.js");
 const { ipasenSource, resetIpasenClientFactory, setIpasenClientFactory } = await import(
   "./collector.js"
 );
@@ -195,4 +201,148 @@ test("write-only password is stored mode 600 under /data and never returned by /
   assert.equal(listed.rawText.includes(secretPassword), false);
   assert.equal(listed.rawText.includes(fakeApi.trustedToken), false);
   assert.equal(listed.rawText.includes(fakeApi.currentToken), false);
+});
+
+test("ignore topics route edits filter behavior and /api/status exposes last sync ignored and merged counts", async () => {
+  // Default ignore topics when never set
+  const defaultSettings = await reqJson("/api/sources/ipasen/settings");
+  assert.equal(defaultSettings.status, 200);
+  assert.deepEqual(defaultSettings.body.ignoreTopics, ["comedor", "canteen", "AMPA"]);
+
+  const badPut = await reqJson("/api/sources/ipasen/settings", {
+    method: "PUT",
+    body: { ignoreTopics: "not-an-array" },
+  });
+  assert.equal(badPut.status, 400);
+
+  // Re-enable Pablo so both children are tracked for dedupe check
+  const accountsRes = await reqJson("/api/sources/ipasen/accounts");
+  const account = accountsRes.body.accounts[0];
+  const ana = account.children.find((c: any) => c.simpleName === "Ana");
+  const pablo = account.children.find((c: any) => c.simpleName === "Pablo");
+  await reqJson(`/api/sources/ipasen/accounts/${account.id}`, {
+    method: "PUT",
+    body: {
+      children: [
+        { key: ana.key, enabled: true, centres: [{ enrollment: FAKE_ANA_SCHOOL, enabled: true }] },
+        {
+          key: pablo.key,
+          enabled: true,
+          centres: [{ enrollment: FAKE_PABLO_SCHOOL, enabled: true }],
+        },
+      ],
+    },
+  });
+
+  const todayStr = formatSpanishDate(fakeApi.today);
+  fakeApi.messagesPages[1]!.push(
+    {
+      id: 901,
+      id_message: 9010,
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      isread: false,
+      sender: "Secretaría",
+      subject: "Comedor mayo",
+      body_message: "<p>Menú del mes disponible.</p>",
+      date: `${todayStr} 09:00`,
+      has_adj: false,
+    },
+    {
+      id: 902,
+      id_message: 9020,
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      isread: false,
+      sender: "Dirección",
+      subject: "Jornada cultural",
+      body_message: "<p>El viernes celebraremos la jornada cultural en el patio central.</p>",
+      date: `${todayStr} 09:10`,
+      has_adj: false,
+    },
+    {
+      id: 903,
+      id_message: 9030,
+      enrollment: Number(FAKE_PABLO_SCHOOL),
+      isread: false,
+      sender: "Dirección",
+      subject: "Jornada cultural infantil",
+      body_message: "<p>El viernes celebraremos la jornada cultural en el patio central!</p>",
+      date: `${todayStr} 09:12`,
+      has_adj: false,
+    },
+  );
+
+  const sync1 = await reqJson(`/api/sources/ipasen/accounts/${account.id}/sync`, {
+    method: "POST",
+    body: {},
+  });
+  assert.equal(sync1.status, 200);
+  assert.equal(sync1.body.ignored, 1);
+  assert.deepEqual(sync1.body.ignoredByTopic, { comedor: 1 });
+  assert.equal(sync1.body.merged, 1);
+
+  // /api/status exposes the last run's ignored and merged counts for Monitor
+  const status1 = await reqJson("/api/status");
+  assert.equal(status1.status, 200);
+  assert.equal(status1.body.sources.ipasen.lastSync.ignored, 1);
+  assert.deepEqual(status1.body.sources.ipasen.lastSync.ignoredByTopic, { comedor: 1 });
+  assert.equal(status1.body.sources.ipasen.lastSync.merged, 1);
+
+  // Edit ignore topics via the route: replace defaults with ["uniforme"]
+  const edited = await reqJson("/api/sources/ipasen/settings", {
+    method: "PUT",
+    body: { ignoreTopics: ["  uniforme ", "Uniforme", ""] },
+  });
+  assert.equal(edited.status, 200);
+  assert.deepEqual(edited.body.ignoreTopics, ["uniforme"]);
+
+  // Add one comedor message (now kept) and one uniforme message (now dropped)
+  fakeApi.messagesPages[1]!.push(
+    {
+      id: 904,
+      id_message: 9040,
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      isread: false,
+      sender: "Secretaría",
+      subject: "Comedor junio",
+      body_message: "<p>Aviso especial de horarios del servicio en junio.</p>",
+      date: `${todayStr} 10:00`,
+      has_adj: false,
+    },
+    {
+      id: 905,
+      id_message: 9050,
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      isread: false,
+      sender: "Secretaría",
+      subject: "Pedido de uniforme",
+      body_message: "<p>Plazo abierto para reservar chándal escolar.</p>",
+      date: `${todayStr} 10:05`,
+      has_adj: false,
+    },
+  );
+
+  const sync2 = await reqJson(`/api/sources/ipasen/accounts/${account.id}/sync`, {
+    method: "POST",
+    body: {},
+  });
+  assert.equal(sync2.status, 200);
+  assert.equal(sync2.body.collected, 1);
+  assert.equal(sync2.body.ignored, 1);
+  assert.deepEqual(sync2.body.ignoredByTopic, { uniforme: 1 });
+  assert.equal(sync2.body.merged, 0);
+
+  const status2 = await reqJson("/api/status");
+  assert.equal(status2.body.sources.ipasen.lastSync.ignored, 1);
+  assert.deepEqual(status2.body.sources.ipasen.lastSync.ignoredByTopic, { uniforme: 1 });
+  assert.equal(status2.body.sources.ipasen.lastSync.merged, 0);
+
+  // Clearing ignore topics persists empty list rather than reverting to defaults
+  const cleared = await reqJson("/api/sources/ipasen/settings", {
+    method: "PUT",
+    body: { ignoreTopics: [] },
+  });
+  assert.equal(cleared.status, 200);
+  assert.deepEqual(cleared.body.ignoreTopics, []);
+  const afterClear = await reqJson("/api/sources/ipasen/settings");
+  assert.deepEqual(afterClear.body.ignoreTopics, []);
 });

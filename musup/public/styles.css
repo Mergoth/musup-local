@@ -337,6 +337,10 @@ h2 {
   border-bottom: 1px solid var(--line);
 }
 
+.metric-row strong {
+  text-align: right;
+}
+
 .metric-row:last-child {
   border-bottom: 0;
 }
@@ -1171,7 +1175,8 @@ select[multiple] {
   margin-top: 0;
 }
 
-.ipasen-privacy-note {
+.ipasen-privacy-note,
+.ipasen-field-hint {
   margin: 12px 0 0;
   font-size: 12px;
   line-height: 1.45;

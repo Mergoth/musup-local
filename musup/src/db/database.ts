@@ -703,6 +703,21 @@ export function getSourceSeenPayload(source: string, itemId: string): string | u
   return typeof row?.payload === "string" ? row.payload : undefined;
 }
 
+export function getSourceSeenEntry(
+  source: string,
+  itemId: string,
+): { seenAt: string; payload?: string } | undefined {
+  const row = firstRow("select seen_at, payload from source_seen where source = ? and item_id = ?", [
+    source,
+    itemId,
+  ]);
+  if (!row) return undefined;
+  return {
+    seenAt: String(row.seen_at || ""),
+    payload: typeof row.payload === "string" ? row.payload : undefined,
+  };
+}
+
 export function markSourceSeen(source: string, itemId: string, payload?: string): void {
   getDb().run(
     `
@@ -719,7 +734,7 @@ export function markSourceSeen(source: string, itemId: string, payload?: string)
 
 export function markManySourceSeen(
   source: string,
-  entries: Array<{ itemId: string; payload?: string }>,
+  entries: Array<{ itemId: string; payload?: string; seenAt?: string }>,
 ): void {
   if (entries.length === 0) return;
   const now = new Date().toISOString();
@@ -732,7 +747,7 @@ export function markManySourceSeen(
           seen_at = excluded.seen_at,
           payload = coalesce(excluded.payload, source_seen.payload)
       `,
-      [source, entry.itemId, now, entry.payload ?? null],
+      [source, entry.itemId, entry.seenAt ?? now, entry.payload ?? null],
     );
   }
   saveDb();
