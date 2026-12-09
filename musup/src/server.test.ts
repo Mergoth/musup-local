@@ -217,3 +217,43 @@ test("changing a model target URL without a new key clears only that target's st
   assert.equal(clearedTg.body.telegramBotTokenSet, false);
   assert.equal(getSettings().telegramBotToken, "");
 });
+
+test("settings API persists structured familyProfile and per-model maxTokens and reasoningEffort", async () => {
+  const familyProfile = {
+    members: [
+      {
+        name: "Luka",
+        role: "child",
+        age: 9,
+        school: "CEIP Los Guindos",
+        className: "4B",
+        activities: [
+          {
+            name: "Taekwondo",
+            club: "Invictus",
+            group: "youngest kids, green belt",
+            days: "Tue, Thu 18:00-19:00",
+          },
+        ],
+      },
+    ],
+    notes: "Not in AMPA.",
+  };
+
+  const put = await putSettings({
+    familyProfile,
+    llmMaxTokens: 16000,
+    llmReasoningEffort: "low",
+    visionMaxTokens: 2048,
+  });
+  assert.equal(put.status, 200);
+  assert.deepEqual(put.body.familyProfile, familyProfile);
+  assert.equal(put.body.llmMaxTokens, 16000);
+  assert.equal(put.body.llmReasoningEffort, "low");
+  assert.equal(put.body.visionMaxTokens, 2048);
+
+  const get = await reqJson("/api/settings");
+  assert.deepEqual(get.body.familyProfile, familyProfile);
+  assert.equal(get.body.llmMaxTokens, 16000);
+  assert.equal(get.body.llmReasoningEffort, "low");
+});

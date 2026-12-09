@@ -149,6 +149,35 @@ test("first run covers only last 14 days, emits all item types, and second run e
   assert.equal(secondItems.length, 0);
 });
 
+test("first sync marks items older than 3 days as processed and skips emitting them", async () => {
+  await setupFreshAccount();
+  const fiveDaysAgoStr = formatSpanishDate(addUtcDays(fakeApi.today, -5));
+  fakeApi.messagesPages[1]!.push({
+    id: 99901,
+    date: `${fiveDaysAgoStr} 09:00`,
+    sender: "Dirección",
+    subject: "Five day old notice",
+    body_message: "This happened five days ago and should not flood the first digest.",
+    isread: false,
+    has_adj: false,
+    enrollment: FAKE_ANA_SCHOOL,
+  });
+  const account = getIpasenAccount(accountId)!;
+
+  const firstItems = await collectIpasenAccount(account, { now: fakeApi.today });
+  assert.equal(
+    firstItems.some((i) => i.text.includes("Five day old notice")),
+    false,
+  );
+
+  // Subsequent sync also does NOT emit that 5-day-old message because it was marked seen/processed
+  const secondItems = await collectIpasenAccount(account, { now: fakeApi.today });
+  assert.equal(
+    secondItems.some((i) => i.text.includes("Five day old notice")),
+    false,
+  );
+});
+
 test("disabling a centre within a child drops only that centre's items", async () => {
   await setupFreshAccount();
   const account = getIpasenAccount(accountId)!;
@@ -249,7 +278,12 @@ test("digest sends only messages/notices to LLM, renders deterministic items exa
             chatJid: `ipasen:enrollment:${FAKE_ANA_SCHOOL}`,
             chatName: "Ana · CEIP Test (iPasen)",
             actionItems: [
-              { requestedBy: "Molina", audience: "", action: "Review unit 1 for Friday" },
+              {
+                requestedBy: "Molina",
+                appliesTo: ["Ana"],
+                audience: "",
+                action: "Review unit 1 for Friday",
+              },
             ],
             notes: [],
             pictures: [],
@@ -276,16 +310,16 @@ test("digest sends only messages/notices to LLM, renders deterministic items exa
   assert.doesNotMatch(promptsSent[0]!, /Excursión al museo/);
   assert.doesNotMatch(promptsSent[0]!, /Autorización fotos/);
 
-  // Delivered blocks include both LLM output and exact deterministic notes
+  // Delivered blocks include LLM output and filtered, localised upcoming deterministic items (no raw grades)
   const allDelivered = deliveredBlocks.join("\n\n");
   assert.match(allDelivered, /Review unit 1 for Friday/);
-  assert.match(allDelivered, /Speaking: 10/);
+  assert.doesNotMatch(allDelivered, /Speaking: 10/);
+  assert.doesNotMatch(allDelivered, /1ª Evaluación: Inglés 9/);
   assert.match(allDelivered, /Unit 2 Exam/);
-  assert.match(allDelivered, /1ª Evaluación: Inglés 9, Matemáticas 8/);
-  assert.match(allDelivered, /Absence .*Lengua/);
+  assert.match(allDelivered, /Пропуск .*Lengua/);
   assert.match(allDelivered, /Festivo local/);
-  assert.match(allDelivered, /Authorization pending \(iPasen\): "Excursión al museo"/);
-  assert.match(allDelivered, /Document to sign \(iPasen\): "Autorización fotos escolares"/);
+  assert.match(allDelivered, /Excursión al museo/);
+  assert.match(allDelivered, /Autorización fotos escolares/);
 
   // Second run with nothing new returns no_messages and calls LLM 0 times
   promptsSent.length = 0;
@@ -300,7 +334,7 @@ test("digest sends only messages/notices to LLM, renders deterministic items exa
   assert.equal(secondDigest.status, "no_messages");
   assert.equal(promptsSent.length, 0);
 
-  // Now change ONLY a grade -> grades-only digest makes ZERO LLM calls!
+  // Now change ONLY a grade -> grades-only digest makes ZERO LLM calls and omits raw grades!
   const englishActivities = (
     fakeApi.activityGradesByEnrollment[FAKE_ANA_SCHOOL]![0]!.subjects as any[]
   )[0].activities;
@@ -316,7 +350,7 @@ test("digest sends only messages/notices to LLM, renders deterministic items exa
   });
   assert.equal(gradesOnly.status, "ok");
   assert.equal(promptsSent.length, 0);
-  assert.match(deliveredBlocks.join("\n"), /changed 10 \(criteria: 10\) → 7 \(criteria: 7\)/);
+  assert.equal(deliveredBlocks.length, 0);
 });
 
 test("failed delivery leaves iPasen items unprocessed for retry on next digest", async () => {
@@ -350,7 +384,7 @@ test("failed delivery leaves iPasen items unprocessed for retry on next digest",
     targets: [flakyTarget],
   });
   assert.equal(retryResult.status, "ok");
-  assert.ok(delivered.some((block) => block.includes("Speaking: 10")));
+  assert.ok(delivered.some((block) => block.includes("Unit 2 Exam")));
 });
 
 test("loss of 2FA trust during collect sets needs_login and emits alert once", async () => {
@@ -621,7 +655,7 @@ test("digest with two parent accounts delivers each shared item once and each pa
   assert.equal((promptsSent[0]!.match(/Elecciones Consejo Escolar/g) ?? []).length, 1);
 
   const delivered = deliveredBlocks.join("\n\n");
-  assert.equal((delivered.match(/Speaking: 10/g) ?? []).length, 1);
+  assert.equal((delivered.match(/Speaking: 10/g) ?? []).length, 0);
   assert.equal((delivered.match(/Unit 2 Exam/g) ?? []).length, 1);
   assert.equal((delivered.match(/Festivo local/g) ?? []).length, 1);
   assert.equal((delivered.match(/Excursión al museo/g) ?? []).length, 1);

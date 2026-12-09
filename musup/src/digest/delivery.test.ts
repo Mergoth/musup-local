@@ -28,15 +28,27 @@ test("a chat block has its name, its requests and its notes", () => {
   const block = renderChatBlock(
     {
       chatName: "Clase 2B",
-      actionItems: [{ requestedBy: "Ana", audience: "", action: "traer la autorización firmada" }],
-      notes: ["Excursión el viernes"],
+      actionItems: [
+        {
+          requestedBy: "Ana",
+          appliesTo: ["Luka"],
+          audience: "",
+          action: "traer la autorización firmada",
+          why: "excursión escolar",
+        },
+      ],
+      notes: [
+        { type: "info", text: "Excursión el viernes" },
+        { type: "news", text: "Lista publicada hoy" },
+      ],
       pictures: [],
     },
     "pide",
   );
   assert.match(block, /^<b>Clase 2B<\/b>/);
-  assert.match(block, /✅ <b>Ana<\/b> pide: traer la autorización firmada/);
+  assert.match(block, /✅ <b>Ana<\/b> pide: traer la autorización firmada — excursión escolar/);
   assert.match(block, /ℹ️ Excursión el viernes/);
+  assert.match(block, /📰 Lista publicada hoy/);
   assert.doesNotMatch(block, /Discussed|Conclusions|No action/);
 });
 

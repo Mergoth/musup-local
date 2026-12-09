@@ -20,7 +20,7 @@ import {
   type IpasenActivityGrade,
   type IpasenTermGradePeriod,
 } from "./client.js";
-import { isMessageProcessed } from "../../digest/messageStore.js";
+import { isMessageProcessed, markProcessed } from "../../digest/messageStore.js";
 import { canRetryAttachmentDownload, ingestAttachment } from "../../media/mediaIngest.js";
 import { getMediaItemsByParent, pinMediaOwners } from "../../media/mediaStore.js";
 import {
@@ -54,7 +54,8 @@ import {
 } from "./itemFilter.js";
 
 const SOURCE_ID = "ipasen" as const;
-const FIRST_RUN_DAYS = 14;
+const FIRST_RUN_DAYS = 3;
+const MESSAGE_LOOKBACK_DAYS = 14;
 const AGENDA_DAYS_AHEAD = 14;
 
 export type IpasenClientFactory = (accountId: string) => IpasenClient;
@@ -295,7 +296,8 @@ export async function collectIpasenAccountWithStats(
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
   const today = utcDayStart(now);
-  const cutoffDate = addUtcDays(today, -FIRST_RUN_DAYS);
+  const firstRunCutoffDate = addUtcDays(today, -FIRST_RUN_DAYS);
+  const messageLookbackCutoff = addUtcDays(today, -MESSAGE_LOOKBACK_DAYS);
   const baseTs = Math.floor(now.getTime() / 1000);
   let seq = 0;
   const nextTs = () => baseTs + Math.floor(seq++ / 1000);
@@ -303,6 +305,7 @@ export async function collectIpasenAccountWithStats(
   const entries: IpasenCollectedEntry[] = [];
   const retryAttachmentItems: Array<Pick<SourceItem, "id" | "threadId" | "attachments">> = [];
   const pendingSeen: Array<{ itemId: string; payload?: string; seenAt?: string }> = [];
+  const firstRunProcessedIds: string[] = [];
   const pendingSeenKeys = new Set<string>();
   const pendingPayloads = new Map<string, string>();
 
@@ -343,7 +346,8 @@ export async function collectIpasenAccountWithStats(
 
       const noticeDate =
         parseSpanishDate(notice.endDate) ?? parseSpanishDate(notice.date);
-      if (isAccountFirstRun && (!noticeDate || noticeDate.getTime() < cutoffDate.getTime())) {
+      if (isAccountFirstRun && (!noticeDate || noticeDate.getTime() < firstRunCutoffDate.getTime())) {
+        firstRunProcessedIds.push(`ipasen:${seenKey}`);
         continue;
       }
 
@@ -380,7 +384,8 @@ export async function collectIpasenAccountWithStats(
           queueSeen(seenKey);
 
           const docDate = parseSpanishDate(doc.date);
-          if (isAccountFirstRun && (!docDate || docDate.getTime() < cutoffDate.getTime())) {
+          if (isAccountFirstRun && (!docDate || docDate.getTime() < firstRunCutoffDate.getTime())) {
+            firstRunProcessedIds.push(`ipasen:${seenKey}`);
             continue;
           }
 
@@ -440,7 +445,7 @@ export async function collectIpasenAccountWithStats(
       const dated = batch
         .map((m) => parseSpanishDate(typeof m.date === "string" ? m.date : undefined))
         .filter((d): d is Date => Boolean(d));
-      if (dated.length > 0 && dated.every((d) => d.getTime() < cutoffDate.getTime())) {
+      if (dated.length > 0 && dated.every((d) => d.getTime() < messageLookbackCutoff.getTime())) {
         break;
       }
     }
@@ -448,7 +453,7 @@ export async function collectIpasenAccountWithStats(
     const mergedMessages = mergeMessageCopies(rawCopies, enrollmentNames);
     for (const msg of mergedMessages) {
       const msgDate = parseSpanishDate(msg.date);
-      if (msgDate && msgDate.getTime() < cutoffDate.getTime()) continue;
+      if (msgDate && msgDate.getTime() < messageLookbackCutoff.getTime()) continue;
 
       const matching = activeCentres.filter((ac) =>
         msg.enrollments.includes(ac.centre.enrollment),
@@ -479,6 +484,12 @@ export async function collectIpasenAccountWithStats(
             }
           }
         }
+        continue;
+      }
+
+      if (isAccountFirstRun && msgDate && msgDate.getTime() < firstRunCutoffDate.getTime()) {
+        queueSeen(seenKey);
+        firstRunProcessedIds.push(messageId);
         continue;
       }
 
@@ -569,7 +580,8 @@ export async function collectIpasenAccountWithStats(
           queueSeen(stateKey);
           queueSeen(entityKey, currentVal);
 
-          if (isFirstRun && !prevVal && rowDate && rowDate.getTime() < cutoffDate.getTime()) {
+          if (isFirstRun && !prevVal && rowDate && rowDate.getTime() < firstRunCutoffDate.getTime()) {
+            firstRunProcessedIds.push(`ipasen:${stateKey}`);
             continue;
           }
 
@@ -611,7 +623,8 @@ export async function collectIpasenAccountWithStats(
           if (isSeen(actKey)) continue;
           queueSeen(actKey);
 
-          if (isFirstRun && rowDate && rowDate.getTime() < cutoffDate.getTime()) {
+          if (isFirstRun && rowDate && rowDate.getTime() < firstRunCutoffDate.getTime()) {
+            firstRunProcessedIds.push(`ipasen:${actKey}`);
             continue;
           }
 
@@ -673,8 +686,9 @@ export async function collectIpasenAccountWithStats(
         if (
           isFirstRun &&
           !previousMap &&
-          (!periodDate || periodDate.getTime() < cutoffDate.getTime())
+          (!periodDate || periodDate.getTime() < firstRunCutoffDate.getTime())
         ) {
+          firstRunProcessedIds.push(`ipasen:${termStateKey}`);
           continue;
         }
 
@@ -706,7 +720,8 @@ export async function collectIpasenAccountWithStats(
         queueSeen(absKey);
 
         const absDate = parseSpanishDate(abs.date);
-        if (isFirstRun && absDate && absDate.getTime() < cutoffDate.getTime()) {
+        if (isFirstRun && absDate && absDate.getTime() < firstRunCutoffDate.getTime()) {
+          firstRunProcessedIds.push(`ipasen:${absKey}`);
           continue;
         }
 
@@ -749,7 +764,12 @@ export async function collectIpasenAccountWithStats(
         queueSeen(authKey);
 
         const authDate = parseAuthorizationPeriodDate(auth.period);
-        if (isFirstRun && (!authDate || authDate.getTime() < cutoffDate.getTime())) {
+        if (authDate && authDate.getTime() < today.getTime()) {
+          firstRunProcessedIds.push(`ipasen:${authKey}`);
+          continue;
+        }
+        if (isFirstRun && (!authDate || authDate.getTime() < firstRunCutoffDate.getTime())) {
+          firstRunProcessedIds.push(`ipasen:${authKey}`);
           continue;
         }
 
@@ -878,6 +898,9 @@ export async function collectIpasenAccountWithStats(
       // Emit and persist items first; only mark seen keys once storage has succeeded.
       if (options.emit && items.length > 0) {
         options.emit(items);
+      }
+      if (firstRunProcessedIds.length > 0) {
+        markProcessed(firstRunProcessedIds);
       }
       markManySourceSeen(SOURCE_ID, pendingSeen);
     } finally {

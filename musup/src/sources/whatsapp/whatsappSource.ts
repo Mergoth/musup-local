@@ -11,7 +11,7 @@ import P from "pino";
 import { config } from "../../config.js";
 import { normalizeMessage, type NormalizedMessage } from "../../normalize.js";
 import { appLogger } from "../../appLogger.js";
-import { getLatestMessageForChat } from "../../digest/messageStore.js";
+import { getLatestMessageForChat, markProcessed } from "../../digest/messageStore.js";
 import {
   getChatName,
   getMessageAnchor,
@@ -108,6 +108,8 @@ async function resolveChatName(
   );
 }
 
+const FIRST_SYNC_CUTOFF_SECONDS = 3 * 24 * 60 * 60;
+
 async function saveNormalizedMessage(
   message: WAMessage,
   normalized: NormalizedMessage,
@@ -115,6 +117,7 @@ async function saveNormalizedMessage(
   source: MessageSource,
   download: MediaDownloader,
   emit: SourceEmit,
+  options: { markOlderThanFirstSyncProcessed?: boolean } = {},
 ): Promise<boolean> {
   upsertChat({
     jid: normalized.chatJid,
@@ -155,6 +158,14 @@ async function saveNormalizedMessage(
   try {
     const savedCount = emit([normalizedToSourceItem(normalized, chatName)]);
     if (savedCount === 0) return false;
+
+    if (
+      options.markOlderThanFirstSyncProcessed &&
+      normalized.timestamp < Math.floor(Date.now() / 1000) - FIRST_SYNC_CUTOFF_SECONDS
+    ) {
+      markProcessed([normalized.messageId]);
+      return true;
+    }
 
     if (normalized.media) scheduleMediaIngest(message, normalized, download, enqueueMedia);
 
@@ -340,7 +351,11 @@ async function startWhatsappCollector(emit: SourceEmit): Promise<void> {
         normalized.chatJid,
         normalized.fromMe ? undefined : (message.pushName ?? undefined),
       );
-      if (await saveNormalizedMessage(message, normalized, chatName, "history", downloadMedia, emit)) {
+      if (
+        await saveNormalizedMessage(message, normalized, chatName, "history", downloadMedia, emit, {
+          markOlderThanFirstSyncProcessed: !peerDataRequestSessionId,
+        })
+      ) {
         saved += 1;
       }
     }

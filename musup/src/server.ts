@@ -29,7 +29,13 @@ import { listSummaries, purgeOldSummaries } from "./digest/summaryStore.js";
 import { listBackfillRequests, requestChatBackfill } from "./whatsappBackfill.js";
 import { testWhatsappDelivery } from "./whatsappDelivery.js";
 import { refreshDigestScheduler } from "./digest/scheduler.js";
-import { getModelConfig, type LlmConnectionConfig, type ModelTarget } from "./digest/llmClient.js";
+import {
+  getModelConfig,
+  normalizeReasoningEffort,
+  type LlmConnectionConfig,
+  type ModelTarget,
+} from "./digest/llmClient.js";
+import { normalizeFamilyProfile } from "./familyProfile.js";
 import { testModel } from "./media/mediaModels.js";
 import {
   testTelegramConnection,
@@ -129,7 +135,9 @@ function cleanSettingsPatch(input: unknown, current: AppSettings = getSettings()
     patch.summarizationEnabled = raw.summarizationEnabled;
   }
   if (typeof raw.summaryLanguage === "string") patch.summaryLanguage = raw.summaryLanguage;
-  if (typeof raw.ownerProfile === "string") patch.ownerProfile = raw.ownerProfile;
+  if (raw.familyProfile && typeof raw.familyProfile === "object") {
+    patch.familyProfile = normalizeFamilyProfile(raw.familyProfile);
+  }
   if (typeof raw.whatsappDeliveryEnabled === "boolean") {
     patch.whatsappDeliveryEnabled = raw.whatsappDeliveryEnabled;
   }
@@ -146,10 +154,28 @@ function cleanSettingsPatch(input: unknown, current: AppSettings = getSettings()
   if (typeof raw.digestTimezone === "string") patch.digestTimezone = raw.digestTimezone;
   if (typeof raw.llmApiUrl === "string") patch.llmApiUrl = raw.llmApiUrl;
   if (typeof raw.llmModel === "string") patch.llmModel = raw.llmModel;
+  if (raw.llmMaxTokens !== undefined && raw.llmMaxTokens !== "") {
+    patch.llmMaxTokens = Number(raw.llmMaxTokens);
+  }
+  if (typeof raw.llmReasoningEffort === "string") {
+    patch.llmReasoningEffort = normalizeReasoningEffort(raw.llmReasoningEffort);
+  }
   if (typeof raw.visionApiUrl === "string") patch.visionApiUrl = raw.visionApiUrl;
   if (typeof raw.visionModel === "string") patch.visionModel = raw.visionModel;
+  if (raw.visionMaxTokens !== undefined && raw.visionMaxTokens !== "") {
+    patch.visionMaxTokens = Number(raw.visionMaxTokens);
+  }
+  if (typeof raw.visionReasoningEffort === "string") {
+    patch.visionReasoningEffort = normalizeReasoningEffort(raw.visionReasoningEffort);
+  }
   if (typeof raw.transcriptionApiUrl === "string") patch.transcriptionApiUrl = raw.transcriptionApiUrl;
   if (typeof raw.transcriptionModel === "string") patch.transcriptionModel = raw.transcriptionModel;
+  if (raw.transcriptionMaxTokens !== undefined && raw.transcriptionMaxTokens !== "") {
+    patch.transcriptionMaxTokens = Number(raw.transcriptionMaxTokens);
+  }
+  if (typeof raw.transcriptionReasoningEffort === "string") {
+    patch.transcriptionReasoningEffort = normalizeReasoningEffort(raw.transcriptionReasoningEffort);
+  }
   // Secrets are write-only: omitted or "" keeps the stored value, a non-empty string replaces it,
   // and an explicit null clears it (e.g. {"llmApiKey": null}).
   for (const key of SECRET_SETTING_KEYS) {
@@ -188,6 +214,7 @@ function cleanLlmTestConfig(input: unknown, target: ModelTarget): LlmConnectionC
   const raw = input as Record<string, unknown>;
   const llmApiUrl = typeof raw.llmApiUrl === "string" ? raw.llmApiUrl.trim() : "";
   const stored = getModelConfig(getSettings(), target);
+  const rawMaxTokens = raw.maxTokens !== undefined && raw.maxTokens !== "" ? Number(raw.maxTokens) : undefined;
   return {
     llmApiUrl,
     llmModel: typeof raw.llmModel === "string" ? raw.llmModel.trim() : "",
@@ -197,6 +224,14 @@ function cleanLlmTestConfig(input: unknown, target: ModelTarget): LlmConnectionC
         : llmApiUrl && llmApiUrl === stored.llmApiUrl.trim()
           ? stored.llmApiKey
           : "",
+    maxTokens:
+      typeof rawMaxTokens === "number" && Number.isFinite(rawMaxTokens) && rawMaxTokens >= 1
+        ? Math.floor(rawMaxTokens)
+        : stored.maxTokens,
+    reasoningEffort:
+      typeof raw.reasoningEffort === "string"
+        ? normalizeReasoningEffort(raw.reasoningEffort)
+        : stored.reasoningEffort,
   };
 }
 

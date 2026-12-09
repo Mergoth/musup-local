@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  dedupeCrossSourceActions,
   parseStructuredSummary,
   renderStructuredSummary,
   selectMedia,
   selectPictures,
+  sortSummaryByDeadline,
 } from "./structuredSummary.js";
 import type { WhatsappMessage } from "./types.js";
 
@@ -78,26 +80,64 @@ test("chats with nothing for the reader are dropped", () => {
   assert.deepEqual(parsed.chats.map((chat) => chat.chatName), ["4B"]);
 });
 
-test("action items render with requester and audience", () => {
+test("action items require non-empty appliesTo; empty appliesTo items are dropped", () => {
+  const parsed = parseStructuredSummary(
+    JSON.stringify({
+      askedText: "просит",
+      chats: [
+        {
+          chatName: "TAEKWON-DO INVICTUS",
+          actionItems: [
+            { requestedBy: "Artur", appliesTo: [], audience: "юниоры", action: "остаться после 21:00" },
+            { requestedBy: "Artur", audience: "юниоры", action: "missing appliesTo" },
+            "legacy string without appliesTo",
+          ],
+          notes: [
+            {
+              type: "news",
+              date: "2026-12-09",
+              text: "Сегодня вечером опубликуют список на экзамен 19.12; собрание в 21:00 только для юниоров и взрослых (соревнования, организация клуба, уважение).",
+            },
+          ],
+        },
+      ],
+    }),
+  );
+
+  assert.equal(parsed.chats.length, 1);
+  assert.equal(parsed.chats[0]?.actionItems.length, 0);
+  assert.equal(parsed.chats[0]?.notes[0]?.type, "news");
+  assert.match(renderStructuredSummary(parsed), /^<b>TAEKWON-DO INVICTUS<\/b>\n📰 Сегодня вечером/);
+});
+
+test("action items render with requester, audience, why, and news/info notes", () => {
   const parsed = parseStructuredSummary(JSON.stringify({
     askedText: "просит",
     chats: [{
       chatName: "TKD",
       actionItems: [
-        { requestedBy: "Артур", audience: "только чёрные пояса", action: "прийти на взвешивание 27.11" },
-        { requestedBy: "", audience: "", action: "оплатить взнос" },
-        "legacy string item",
+        {
+          requestedBy: "Артур (Тренер)",
+          appliesTo: ["Luka"],
+          audience: "только чёрные пояса",
+          action: "прийти на взвешивание 27.11",
+          why: "подготовка к турниру",
+        },
+        { requestedBy: "", appliesTo: ["family"], audience: "", action: "оплатить взнос" },
       ],
-      notes: ["Старт в 08:30"],
+      notes: [
+        { type: "news", text: "Опубликовано расписание" },
+        { type: "info", text: "Старт в 08:30" },
+      ],
     }],
   }));
   assert.equal(
     renderStructuredSummary(parsed),
     [
       "<b>TKD</b>",
-      "✅ <b>Артур</b> просит (только чёрные пояса): прийти на взвешивание 27.11",
+      "✅ <b>Артур</b> просит (только чёрные пояса): прийти на взвешивание 27.11 — подготовка к турниру",
       "✅ оплатить взнос",
-      "✅ legacy string item",
+      "📰 Опубликовано расписание",
       "ℹ️ Старт в 08:30",
     ].join("\n"),
   );
@@ -106,7 +146,10 @@ test("action items render with requester and audience", () => {
 test("stray colons and brackets from the model are trimmed", () => {
   const parsed = parseStructuredSummary(JSON.stringify({
     askedText: "просит:",
-    chats: [{ chatName: "4B", actionItems: [{ requestedBy: "Lucía:", audience: "(только 4B)", action: "фото стр. 31" }] }],
+    chats: [{
+      chatName: "4B",
+      actionItems: [{ requestedBy: "Lucía:", appliesTo: ["Luka"], audience: "(только 4B)", action: "фото стр. 31" }],
+    }],
   }));
   assert.match(renderStructuredSummary(parsed), /✅ <b>Lucía<\/b> просит \(только 4B\): фото стр\. 31$/);
 });
@@ -117,9 +160,9 @@ test("readLabel rules via parseStructuredSummary", () => {
     chats: [{
       chatName: "4B",
       actionItems: [
-        { requestedBy: "Jr.", audience: "(A) or (B)", action: "read" },
-        { requestedBy: "Lucía:", audience: "(только 4B)", action: "write" },
-        { requestedBy: "Doctor, ", audience: "group A,  ", action: "bring test" },
+        { requestedBy: "Jr.", appliesTo: ["Luka"], audience: "(A) or (B)", action: "read" },
+        { requestedBy: "Lucía:", appliesTo: ["Luka"], audience: "(только 4B)", action: "write" },
+        { requestedBy: "Doctor, ", appliesTo: ["Luka"], audience: "group A,  ", action: "bring test" },
       ],
     }],
   }));
@@ -130,6 +173,92 @@ test("readLabel rules via parseStructuredSummary", () => {
   assert.equal(parsed.chats[0]?.actionItems[1]?.audience, "только 4B");
   assert.equal(parsed.chats[0]?.actionItems[2]?.requestedBy, "Doctor");
   assert.equal(parsed.chats[0]?.actionItems[2]?.audience, "group A");
+});
+
+test("sortSummaryByDeadline orders action items, notes, and chats soonest first", () => {
+  const ref = new Date("2026-12-09T18:00:00Z");
+  const parsed = parseStructuredSummary(
+    JSON.stringify({
+      askedText: "просит",
+      chats: [
+        {
+          chatName: "Luka · Guindos (iPasen)",
+          actionItems: [],
+          notes: [
+            { type: "info", date: "2026-12-23", text: "23.12 каникулы" },
+            { type: "info", date: "2026-12-15", text: "15.12 Reyes Magos" },
+          ],
+        },
+        {
+          chatName: "Agniia · IES (iPasen)",
+          actionItems: [
+            { requestedBy: "Manuel", appliesTo: ["Agniia"], deadline: "2026-12-22", action: "22.12 кино 12 €" },
+            { requestedBy: "Dolores", appliesTo: ["Agniia"], action: "Вернуть книги (без даты)" },
+            { requestedBy: "Manuel", appliesTo: ["Agniia"], deadline: "2026-12-11", action: "11.12 Gala 10 €" },
+          ],
+        },
+        {
+          chatName: "Club Andaluz de Wushu",
+          actionItems: [
+            { requestedBy: "Wushu", appliesTo: ["Agniia"], deadline: "2026-12-09", action: "09.12 заказ формы" },
+          ],
+        },
+      ],
+    }),
+  );
+
+  const sorted = sortSummaryByDeadline(parsed, ref);
+  assert.deepEqual(
+    sorted.chats.map((c) => c.chatName),
+    ["Club Andaluz de Wushu", "Agniia · IES (iPasen)", "Luka · Guindos (iPasen)"],
+  );
+  assert.deepEqual(
+    sorted.chats[1]?.actionItems.map((a) => a.action),
+    ["11.12 Gala 10 €", "22.12 кино 12 €", "Вернуть книги (без даты)"],
+  );
+  assert.deepEqual(
+    sorted.chats[2]?.notes.map((n) => n.text),
+    ["15.12 Reyes Magos", "23.12 каникулы"],
+  );
+});
+
+test("dedupeCrossSourceActions drops WhatsApp action duplicating an iPasen action", () => {
+  const ref = new Date("2026-12-09T18:00:00Z");
+  const parsed = parseStructuredSummary(
+    JSON.stringify({
+      askedText: "просит",
+      chats: [
+        {
+          chatName: "2°E. IES. Fernando de los Rios",
+          actionItems: [
+            {
+              requestedBy: "Pepi A.",
+              appliesTo: ["Agniia"],
+              deadline: "2026-12-18",
+              action: "До 18.12.2026 подписать разрешение на ориентирование в Parque del Oeste (8:30–11:30)",
+            },
+          ],
+        },
+        {
+          chatName: "Agniia · I.E.S. - Fernando de los Ríos (iPasen)",
+          actionItems: [
+            {
+              requestedBy: "Belén",
+              appliesTo: ["Agniia"],
+              deadline: "2026-12-18",
+              action: "До 18.12.2026 заполнить в iPasen разрешение на ориентирование в Parque del Oeste (8:30–11:30)",
+            },
+          ],
+        },
+      ],
+    }),
+  );
+
+  const deduped = dedupeCrossSourceActions(parsed, ref);
+  assert.deepEqual(
+    deduped.chats.map((c) => c.chatName),
+    ["Agniia · I.E.S. - Fernando de los Ríos (iPasen)"],
+  );
 });
 
 test("parseStructuredSummary parses documents and selectMedia routes images and PDFs by stored kind", () => {

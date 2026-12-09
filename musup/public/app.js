@@ -209,7 +209,13 @@ function renderSettings() {
     state.settings.summarizationEnabled,
   );
   $("#summary-language").value = state.settings.summaryLanguage || "Russian";
-  $("#owner-profile").value = state.settings.ownerProfile || "";
+  if (
+    !state.familyProfile ||
+    !$("#save-family-profile-button").classList.contains("dirty")
+  ) {
+    state.familyProfile = cloneFamilyProfile(state.settings.familyProfile);
+    renderFamilyProfile();
+  }
   $("#whatsapp-delivery-enabled").checked = Boolean(
     state.settings.whatsappDeliveryEnabled,
   );
@@ -274,24 +280,45 @@ function renderWhatsappDeliveryTargets() {
 }
 
 const modelSettingKeys = {
-  digest: { url: "llmApiUrl", model: "llmModel", key: "llmApiKey" },
-  vision: { url: "visionApiUrl", model: "visionModel", key: "visionApiKey" },
+  digest: {
+    url: "llmApiUrl",
+    model: "llmModel",
+    key: "llmApiKey",
+    maxTokens: "llmMaxTokens",
+    reasoningEffort: "llmReasoningEffort",
+  },
+  vision: {
+    url: "visionApiUrl",
+    model: "visionModel",
+    key: "visionApiKey",
+    maxTokens: "visionMaxTokens",
+    reasoningEffort: "visionReasoningEffort",
+  },
   transcription: {
     url: "transcriptionApiUrl",
     model: "transcriptionModel",
     key: "transcriptionApiKey",
+    maxTokens: "transcriptionMaxTokens",
+    reasoningEffort: "transcriptionReasoningEffort",
   },
 };
 const modelTabLabels = { digest: "Digest", vision: "Vision", transcription: "Transcription" };
 const modelTabHints = {
-  digest: "Writes the summary.",
+  digest: "Writes the summary. Use ~16000 max tokens and Low reasoning for Gemini 3.5 Flash.",
   vision: "Describes pictures. Leave empty to skip pictures.",
   transcription:
     "Transcribes voice notes. Use a chat endpoint, or a URL ending in /audio/transcriptions for Whisper-style APIs. Leave empty to skip voice notes.",
 };
-const modelFieldInputs = { url: "#llm-api-url", model: "#llm-model", key: "#llm-api-key" };
+const modelFieldInputs = {
+  url: "#llm-api-url",
+  model: "#llm-model",
+  key: "#llm-api-key",
+  maxTokens: "#llm-max-tokens",
+  reasoningEffort: "#llm-reasoning-effort",
+};
 state.modelTab = "digest";
 state.modelDraft = null;
+state.familyProfile = null;
 
 // Secrets are write-only: inputs start empty and an empty value keeps the stored secret.
 function secretPlaceholder(isSet) {
@@ -305,6 +332,8 @@ function loadModelDraft(settings) {
       url: settings[keys.url] || "",
       model: settings[keys.model] || "",
       key: "",
+      maxTokens: settings[keys.maxTokens] ? String(settings[keys.maxTokens]) : "",
+      reasoningEffort: settings[keys.reasoningEffort] || "",
     };
   }
   return draft;
@@ -315,13 +344,21 @@ function readModelFields() {
     url: $(modelFieldInputs.url).value.trim(),
     model: $(modelFieldInputs.model).value.trim(),
     key: $(modelFieldInputs.key).value,
+    maxTokens: $(modelFieldInputs.maxTokens).value.trim(),
+    reasoningEffort: $(modelFieldInputs.reasoningEffort).value,
   };
 }
 
 function showModelFields(target) {
-  const values = state.modelDraft?.[target] || { url: "", model: "", key: "" };
+  const values = state.modelDraft?.[target] || {
+    url: "",
+    model: "",
+    key: "",
+    maxTokens: "",
+    reasoningEffort: "",
+  };
   for (const [field, selector] of Object.entries(modelFieldInputs)) {
-    $(selector).value = values[field];
+    $(selector).value = values[field] ?? "";
   }
   const keySet = Boolean(state.settings?.[`${modelSettingKeys[target].key}Set`]);
   $(modelFieldInputs.key).placeholder = secretPlaceholder(keySet);
@@ -343,8 +380,238 @@ function modelSettingsPatch() {
     patch[keys.url] = state.modelDraft[target].url;
     patch[keys.model] = state.modelDraft[target].model;
     patch[keys.key] = state.modelDraft[target].key;
+    if (state.modelDraft[target].maxTokens) {
+      patch[keys.maxTokens] = Number(state.modelDraft[target].maxTokens);
+    }
+    patch[keys.reasoningEffort] = state.modelDraft[target].reasoningEffort;
   }
   return patch;
+}
+
+function cloneFamilyProfile(raw) {
+  const members = Array.isArray(raw?.members)
+    ? raw.members.map((m) => ({
+        name: m.name || "",
+        role: m.role === "parent" ? "parent" : "child",
+        age: m.age !== null && m.age !== undefined ? String(m.age) : "",
+        school: m.school || "",
+        className: m.className || "",
+        activities: Array.isArray(m.activities)
+          ? m.activities.map((a) => ({
+              name: a.name || "",
+              club: a.club || "",
+              group: a.group || "",
+              days: a.days || "",
+            }))
+          : [],
+      }))
+    : [];
+  return {
+    members,
+    notes: raw?.notes || "",
+  };
+}
+
+function renderFamilyProfile() {
+  const profile = state.familyProfile || { members: [], notes: "" };
+  const list = $("#family-members-list");
+  list.innerHTML = "";
+
+  if (profile.members.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state family-empty-state";
+    empty.textContent = "No family members added yet. Click \"+ Add member\" to describe your children and household.";
+    list.append(empty);
+  } else {
+    profile.members.forEach((member, mIdx) => {
+      const fieldset = document.createElement("fieldset");
+      fieldset.className = "family-member-card";
+      fieldset.dataset.memberIndex = String(mIdx);
+
+      const legendText = member.name ? `${member.name} (${member.role})` : `Member ${mIdx + 1}`;
+      const activitiesHtml = (member.activities || [])
+        .map(
+          (act, aIdx) => `
+          <div class="family-activity-row" data-activity-index="${aIdx}">
+            <div class="family-field">
+              <label for="fm-${mIdx}-act-${aIdx}-name">Activity</label>
+              <input
+                id="fm-${mIdx}-act-${aIdx}-name"
+                name="member_${mIdx}_act_${aIdx}_name"
+                type="text"
+                placeholder="e.g. Taekwondo"
+                value="${escapeHtml(act.name)}"
+                data-fm-act-field="name"
+                data-member-index="${mIdx}"
+                data-activity-index="${aIdx}"
+              />
+            </div>
+            <div class="family-field">
+              <label for="fm-${mIdx}-act-${aIdx}-club">Club</label>
+              <input
+                id="fm-${mIdx}-act-${aIdx}-club"
+                name="member_${mIdx}_act_${aIdx}_club"
+                type="text"
+                placeholder="Club name"
+                value="${escapeHtml(act.club)}"
+                data-fm-act-field="club"
+                data-member-index="${mIdx}"
+                data-activity-index="${aIdx}"
+              />
+            </div>
+            <div class="family-field">
+              <label for="fm-${mIdx}-act-${aIdx}-group">Group / level</label>
+              <input
+                id="fm-${mIdx}-act-${aIdx}-group"
+                name="member_${mIdx}_act_${aIdx}_group"
+                type="text"
+                placeholder="Group or level"
+                value="${escapeHtml(act.group)}"
+                data-fm-act-field="group"
+                data-member-index="${mIdx}"
+                data-activity-index="${aIdx}"
+              />
+            </div>
+            <div class="family-field">
+              <label for="fm-${mIdx}-act-${aIdx}-days">Days &amp; times</label>
+              <input
+                id="fm-${mIdx}-act-${aIdx}-days"
+                name="member_${mIdx}_act_${aIdx}_days"
+                type="text"
+                placeholder="e.g. Tue, Thu 18:00-19:00"
+                value="${escapeHtml(act.days)}"
+                data-fm-act-field="days"
+                data-member-index="${mIdx}"
+                data-activity-index="${aIdx}"
+              />
+            </div>
+            <button
+              type="button"
+              class="secondary-button compact-button ipasen-danger-button family-remove-activity"
+              data-remove-activity
+              data-member-index="${mIdx}"
+              data-activity-index="${aIdx}"
+              aria-label="Remove activity ${aIdx + 1}"
+            >Remove</button>
+          </div>`,
+        )
+        .join("");
+
+      fieldset.innerHTML = `
+        <legend>${escapeHtml(legendText)}</legend>
+        <div class="family-member-header">
+          <div class="family-member-fields">
+            <div class="family-field">
+              <label for="fm-${mIdx}-name">Name</label>
+              <input
+                id="fm-${mIdx}-name"
+                name="member_${mIdx}_name"
+                type="text"
+                placeholder="Member name"
+                value="${escapeHtml(member.name)}"
+                data-fm-field="name"
+                data-member-index="${mIdx}"
+                required
+              />
+            </div>
+            <div class="family-field family-field-narrow">
+              <label for="fm-${mIdx}-role">Role</label>
+              <select
+                id="fm-${mIdx}-role"
+                name="member_${mIdx}_role"
+                data-fm-field="role"
+                data-member-index="${mIdx}"
+              >
+                <option value="child" ${member.role === "child" ? "selected" : ""}>Child</option>
+                <option value="parent" ${member.role === "parent" ? "selected" : ""}>Parent</option>
+              </select>
+            </div>
+            <div class="family-field family-field-age">
+              <label for="fm-${mIdx}-age">Age</label>
+              <input
+                id="fm-${mIdx}-age"
+                name="member_${mIdx}_age"
+                type="text"
+                inputmode="numeric"
+                placeholder="Age"
+                value="${escapeHtml(member.age)}"
+                data-fm-field="age"
+                data-member-index="${mIdx}"
+              />
+            </div>
+            <div class="family-field">
+              <label for="fm-${mIdx}-school">School</label>
+              <input
+                id="fm-${mIdx}-school"
+                name="member_${mIdx}_school"
+                type="text"
+                placeholder="School name"
+                value="${escapeHtml(member.school)}"
+                data-fm-field="school"
+                data-member-index="${mIdx}"
+              />
+            </div>
+            <div class="family-field family-field-narrow">
+              <label for="fm-${mIdx}-class">Class</label>
+              <input
+                id="fm-${mIdx}-class"
+                name="member_${mIdx}_class"
+                type="text"
+                placeholder="Class"
+                value="${escapeHtml(member.className)}"
+                data-fm-field="className"
+                data-member-index="${mIdx}"
+              />
+            </div>
+          </div>
+          <button
+            type="button"
+            class="secondary-button compact-button ipasen-danger-button"
+            data-remove-member="${mIdx}"
+          >Remove member</button>
+        </div>
+        <fieldset class="family-activities-group">
+          <legend>Clubs &amp; activities</legend>
+          <div class="family-activities-list">
+            ${activitiesHtml || '<div class="row-meta">No clubs or activities yet.</div>'}
+          </div>
+          <button
+            type="button"
+            class="secondary-button compact-button family-add-activity"
+            data-add-activity="${mIdx}"
+          >+ Add activity</button>
+        </fieldset>
+      `;
+
+      list.append(fieldset);
+    });
+  }
+
+  $("#family-profile-notes").value = profile.notes || "";
+}
+
+function familyProfilePayload() {
+  const profile = state.familyProfile || { members: [], notes: "" };
+  return {
+    members: profile.members
+      .filter((m) => m.name.trim())
+      .map((m) => ({
+        name: m.name.trim(),
+        role: m.role === "parent" ? "parent" : "child",
+        age: m.age.trim() ? Number(m.age.trim()) : null,
+        school: m.school.trim(),
+        className: m.className.trim(),
+        activities: (m.activities || [])
+          .map((a) => ({
+            name: a.name.trim(),
+            club: a.club.trim(),
+            group: a.group.trim(),
+            days: a.days.trim(),
+          }))
+          .filter((a) => a.name || a.club || a.group || a.days),
+      })),
+    notes: $("#family-profile-notes").value.trim(),
+  };
 }
 
 function setSaveDirty(selector, dirty) {
@@ -1092,7 +1359,6 @@ async function saveDigestSettings(successText) {
     {
       summarizationEnabled: $("#summarization-enabled").checked,
       summaryLanguage: $("#summary-language").value.trim() || "Russian",
-      ownerProfile: $("#owner-profile").value.trim(),
       digestCron: buildDigestCron(),
       digestTimes:
         state.digestTimes.length > 0 ? state.digestTimes : ["09:00", "18:00"],
@@ -1117,9 +1383,10 @@ wireDirtyState(
   "#save-digest-button",
 );
 wireDirtyState(
-  ["#llm-api-url", "#llm-model", "#llm-api-key"],
+  ["#llm-api-url", "#llm-model", "#llm-api-key", "#llm-max-tokens", "#llm-reasoning-effort"],
   "#save-llm-button",
 );
+wireDirtyState(["#family-profile-notes"], "#save-family-profile-button");
 wireDirtyState(
   ["#whatsapp-delivery-chat"],
   "#save-whatsapp-button",
@@ -1170,6 +1437,122 @@ async function saveToggleSetting(
     input.disabled = false;
   }
 }
+
+$("#family-members-list").addEventListener("input", (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) return;
+  if (!state.familyProfile) return;
+  const mIdx = Number(target.dataset.memberIndex);
+  const member = state.familyProfile.members[mIdx];
+  if (!member) return;
+
+  if (target.dataset.fmField) {
+    member[target.dataset.fmField] = target.value;
+    if (target.dataset.fmField === "name" || target.dataset.fmField === "role") {
+      const legend = target.closest("fieldset.family-member-card")?.querySelector("legend");
+      if (legend) {
+        legend.textContent = member.name ? `${member.name} (${member.role})` : `Member ${mIdx + 1}`;
+      }
+    }
+    setSaveDirty("#save-family-profile-button", true);
+    return;
+  }
+
+  if (target.dataset.fmActField) {
+    const aIdx = Number(target.dataset.activityIndex);
+    const activity = member.activities?.[aIdx];
+    if (!activity) return;
+    activity[target.dataset.fmActField] = target.value;
+    setSaveDirty("#save-family-profile-button", true);
+  }
+});
+
+$("#family-members-list").addEventListener("change", (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLSelectElement)) return;
+  if (!state.familyProfile) return;
+  const mIdx = Number(target.dataset.memberIndex);
+  const member = state.familyProfile.members[mIdx];
+  if (!member || !target.dataset.fmField) return;
+  member[target.dataset.fmField] = target.value;
+  const legend = target.closest("fieldset.family-member-card")?.querySelector("legend");
+  if (legend) {
+    legend.textContent = member.name ? `${member.name} (${member.role})` : `Member ${mIdx + 1}`;
+  }
+  setSaveDirty("#save-family-profile-button", true);
+});
+
+$("#family-members-list").addEventListener("click", (event) => {
+  const button = event.target;
+  if (!(button instanceof HTMLButtonElement)) return;
+  if (!state.familyProfile) return;
+
+  if (button.dataset.removeMember !== undefined) {
+    const mIdx = Number(button.dataset.removeMember);
+    state.familyProfile.members.splice(mIdx, 1);
+    renderFamilyProfile();
+    setSaveDirty("#save-family-profile-button", true);
+    return;
+  }
+
+  if (button.dataset.addActivity !== undefined) {
+    const mIdx = Number(button.dataset.addActivity);
+    const member = state.familyProfile.members[mIdx];
+    if (!member) return;
+    member.activities.push({ name: "", club: "", group: "", days: "" });
+    renderFamilyProfile();
+    setSaveDirty("#save-family-profile-button", true);
+    const newInput = $(`#fm-${mIdx}-act-${member.activities.length - 1}-name`);
+    if (newInput) newInput.focus();
+    return;
+  }
+
+  if ("removeActivity" in button.dataset) {
+    const mIdx = Number(button.dataset.memberIndex);
+    const aIdx = Number(button.dataset.activityIndex);
+    const member = state.familyProfile.members[mIdx];
+    if (!member) return;
+    member.activities.splice(aIdx, 1);
+    renderFamilyProfile();
+    setSaveDirty("#save-family-profile-button", true);
+  }
+});
+
+$("#add-family-member-button").addEventListener("click", () => {
+  if (!state.familyProfile) state.familyProfile = { members: [], notes: "" };
+  state.familyProfile.members.push({
+    name: "",
+    role: "child",
+    age: "",
+    school: "",
+    className: "",
+    activities: [],
+  });
+  renderFamilyProfile();
+  setSaveDirty("#save-family-profile-button", true);
+  const newInput = $(`#fm-${state.familyProfile.members.length - 1}-name`);
+  if (newInput) newInput.focus();
+});
+
+$("#family-profile-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $("#save-family-profile-button");
+  button.disabled = true;
+  try {
+    await saveSettingsPatch(
+      { familyProfile: familyProfilePayload() },
+      "#family-profile-result",
+      "Family profile saved.",
+    );
+    setSaveDirty("#save-family-profile-button", false);
+  } catch (err) {
+    $("#family-profile-result").className = "form-result error-text";
+    $("#family-profile-result").textContent =
+      err instanceof Error ? err.message : String(err);
+  } finally {
+    button.disabled = false;
+  }
+});
 
 $("#save-digest-button").addEventListener("click", async () => {
   try {
@@ -1370,6 +1753,8 @@ $("#test-llm-button").addEventListener("click", async () => {
         llmApiUrl: fields.url,
         llmModel: fields.model,
         llmApiKey: fields.key,
+        maxTokens: fields.maxTokens ? Number(fields.maxTokens) : undefined,
+        reasoningEffort: fields.reasoningEffort,
       }),
     });
     result.textContent = `${modelTabLabels[target]}: connected in ${response.latencyMs} ms. Reply: ${response.text}`;

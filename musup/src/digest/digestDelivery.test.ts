@@ -52,11 +52,19 @@ const summary: StructuredSummary = {
     {
       chatJid: "a@g.us",
       chatName: "2B",
-      actionItems: [{ requestedBy: "Ana", audience: "", action: "pay for the trip" }],
+      actionItems: [
+        { requestedBy: "Ana", appliesTo: ["family"], audience: "", action: "pay for the trip" },
+      ],
       notes: [],
       pictures: [{ messageId: "p1", caption: "Flyer" }],
     },
-    { chatJid: "b@g.us", chatName: "Family", actionItems: [], notes: ["dinner moved to 8pm"], pictures: [] },
+    {
+      chatJid: "b@g.us",
+      chatName: "Family",
+      actionItems: [],
+      notes: [{ type: "info", text: "dinner moved to 8pm" }],
+      pictures: [],
+    },
   ],
 };
 const messages = [message("p1", "a@g.us", "2B", true), message("t1", "b@g.us", "Family")];
@@ -233,7 +241,9 @@ test("images are sent as photos and PDFs as documents", async () => {
       {
         chatJid: "ipasen:enrollment:1001",
         chatName: "Ana · CEIP Test (iPasen)",
-        actionItems: [{ requestedBy: "School", audience: "", action: "Sign excursion slip" }],
+        actionItems: [
+          { requestedBy: "School", appliesTo: ["Ana"], audience: "", action: "Sign excursion slip" },
+        ],
         notes: [],
         pictures: [{ messageId: "ipasen:msg:10#att:0", caption: "Trip flyer" }],
         documents: [{ messageId: "ipasen:msg:10#att:1", caption: "Permission slip" }],
@@ -303,7 +313,7 @@ test("a failed document send is logged without failing the digest, and targets w
         chatJid: "ipasen:enrollment:1001",
         chatName: "Ana · CEIP Test (iPasen)",
         actionItems: [],
-        notes: ["Circular attached (circular.pdf)"],
+        notes: [{ type: "info", text: "Circular attached (circular.pdf)" }],
         pictures: [],
         documents: [{ messageId: "ipasen:msg:11#att:0", caption: "Circular" }],
       },
