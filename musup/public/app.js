@@ -227,7 +227,8 @@ function renderSettings() {
     state.modelDraft = loadModelDraft(state.settings);
   }
   showModelFields(state.modelTab);
-  $("#telegram-bot-token").value = state.settings.telegramBotToken || "";
+  $("#telegram-bot-token").value = "";
+  $("#telegram-bot-token").placeholder = secretPlaceholder(state.settings.telegramBotTokenSet);
   $("#telegram-chat-ids").value = (state.settings.telegramChatIds || []).join(", ");
   const missing = getMissingSummarySettings(state.settings);
   $("#settings-readiness").textContent = missing.length
@@ -288,13 +289,18 @@ const modelFieldInputs = { url: "#llm-api-url", model: "#llm-model", key: "#llm-
 state.modelTab = "digest";
 state.modelDraft = null;
 
+// Secrets are write-only: inputs start empty and an empty value keeps the stored secret.
+function secretPlaceholder(isSet) {
+  return isSet ? "Saved, leave empty to keep" : "Not set";
+}
+
 function loadModelDraft(settings) {
   const draft = {};
   for (const [target, keys] of Object.entries(modelSettingKeys)) {
     draft[target] = {
       url: settings[keys.url] || "",
       model: settings[keys.model] || "",
-      key: settings[keys.key] || "",
+      key: "",
     };
   }
   return draft;
@@ -313,6 +319,9 @@ function showModelFields(target) {
   for (const [field, selector] of Object.entries(modelFieldInputs)) {
     $(selector).value = values[field];
   }
+  $(modelFieldInputs.key).placeholder = secretPlaceholder(
+    state.settings?.[`${modelSettingKeys[target].key}Set`],
+  );
   $$(".model-tab").forEach((tab) => {
     const active = tab.dataset.modelTarget === target;
     tab.classList.toggle("active", active);
@@ -558,7 +567,7 @@ function formatDuration(seconds) {
 
 function getMissingSummarySettings(settings) {
   const missing = [];
-  if (!settings.llmApiKey) missing.push("LLM API key");
+  if (!settings.llmApiKeySet) missing.push("LLM API key");
   if (!settings.llmApiUrl) missing.push("LLM API URL");
   if (!settings.llmModel) missing.push("LLM model");
   return missing;
@@ -1189,6 +1198,7 @@ $("#save-llm-button").addEventListener("click", async () => {
   try {
     await saveSettingsPatch(modelSettingsPatch(), "#llm-test-result", "Model settings saved.");
     setSaveDirty("#save-llm-button", false);
+    renderSettings();
   } catch (err) {
     $("#llm-test-result").className = "form-result error-text";
     $("#llm-test-result").textContent =

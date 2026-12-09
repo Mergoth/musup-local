@@ -28,6 +28,18 @@ export type AppSettings = {
   telegramChatIds: string[];
 };
 
+// Write-only settings: the API exposes only `<key>Set` booleans, never the values.
+export const SECRET_SETTING_KEYS = [
+  "llmApiKey",
+  "visionApiKey",
+  "transcriptionApiKey",
+  "telegramBotToken",
+] as const;
+type SecretSettingKey = (typeof SECRET_SETTING_KEYS)[number];
+
+export type PublicSettings = Omit<AppSettings, SecretSettingKey> &
+  Record<`${SecretSettingKey}Set`, boolean>;
+
 export type StoredChat = {
   jid: string;
   name: string;
@@ -315,6 +327,18 @@ export function getSettings(): AppSettings {
     transcriptionApiKey: getSetting("transcriptionApiKey") || "",
     telegramBotToken: getSetting("telegramBotToken") || "",
     telegramChatIds: parseJsonArray(getSetting("telegramChatIds")),
+  };
+}
+
+// API view of getSettings(): secrets replaced by `<key>Set` flags. getSettings() stays server-internal.
+export function getPublicSettings(): PublicSettings {
+  const { llmApiKey, visionApiKey, transcriptionApiKey, telegramBotToken, ...rest } = getSettings();
+  return {
+    ...rest,
+    llmApiKeySet: Boolean(llmApiKey),
+    visionApiKeySet: Boolean(visionApiKey),
+    transcriptionApiKeySet: Boolean(transcriptionApiKey),
+    telegramBotTokenSet: Boolean(telegramBotToken),
   };
 }
 
