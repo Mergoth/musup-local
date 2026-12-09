@@ -7,6 +7,9 @@ services:
     volumes:
       - ./data:/data
     env_file: .env
+    # Lets IPASEN_PROXY_URL point at a proxy/tunnel on the VM itself (Docker bridge, 172.17.0.1).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       DATA_DIR: ${DATA_DIR:-/data}
       AUTH_DIR: ${AUTH_DIR:-/data/auth}

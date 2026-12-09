@@ -25,11 +25,49 @@
  * SOFTWARE.
  */
 
+import { ProxyAgent, fetch as undiciFetch } from "undici";
+
 export const IPASEN_DEFAULT_BASE_URL = "https://seneca.juntadeandalucia.es/api/public/";
 export const IPASEN_APP_VERSION = "12.10.1";
 export const IPASEN_USER_AGENT = `iPasen/${IPASEN_APP_VERSION}(Google Pixel 7;ANDROID 14;Scale/2.625)`;
 const IPASEN_MAX_REDIRECTS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * Fetch used for iPasen traffic only (login, API, attachment downloads).
+ * When IPASEN_PROXY_URL is set (e.g. http://host.docker.internal:3128), requests
+ * go through that HTTP proxy (CONNECT for https); everything else in musup keeps
+ * using the plain global fetch.
+ */
+export function createIpasenFetch(proxyUrl = process.env.IPASEN_PROXY_URL): typeof fetch {
+  const configured = proxyUrl?.trim();
+  if (!configured) return fetch;
+  let parsed: URL;
+  try {
+    parsed = new URL(configured);
+  } catch {
+    throw new Error("IPASEN_PROXY_URL is not a valid URL (expected e.g. http://host:3128)");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("IPASEN_PROXY_URL must start with http:// or https://");
+  }
+  const dispatcher = getProxyAgent(parsed.toString());
+  return ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+    undiciFetch(input as Parameters<typeof undiciFetch>[0], {
+      ...(init as Parameters<typeof undiciFetch>[1]),
+      dispatcher,
+    })) as unknown as typeof fetch;
+}
+
+const proxyAgents = new Map<string, ProxyAgent>();
+function getProxyAgent(url: string): ProxyAgent {
+  let agent = proxyAgents.get(url);
+  if (!agent) {
+    agent = new ProxyAgent(url);
+    proxyAgents.set(url, agent);
+  }
+  return agent;
+}
 
 export function getDefaultIpasenBaseUrl(): string {
   const configured = process.env.IPASEN_BASE_URL?.trim();
@@ -424,7 +462,7 @@ export class IpasenClient {
     this.store = options.store;
     const rawBase = options.baseUrl ?? getDefaultIpasenBaseUrl();
     this.baseUrl = rawBase.endsWith("/") ? rawBase : `${rawBase}/`;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl = options.fetchImpl ?? createIpasenFetch();
     this.timeoutMs = options.timeoutMs ?? 30_000;
   }
 

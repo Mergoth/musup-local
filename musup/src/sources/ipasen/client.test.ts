@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "http";
+import net from "net";
 import {
   IPASEN_USER_AGENT,
   IpasenAttachmentTooLargeError,
   IpasenAuthError,
   IpasenClient,
+  createIpasenFetch,
   IpasenTwoFactorRequiredError,
   mergeMessageCopies,
   redactIpasenSecrets,
@@ -656,4 +658,69 @@ test("fetchAuthorized rejects redirect loops and cross-origin res.url responses 
   });
   await assert.rejects(() => leakyFetchClient.get("generales/home"), /redirect to another host/i);
   assert.equal(getState().accessToken, "orig-token");
+});
+
+test("createIpasenFetch: no proxy configured returns the global fetch", () => {
+  assert.equal(createIpasenFetch(undefined), fetch);
+  assert.equal(createIpasenFetch("  "), fetch);
+});
+
+test("createIpasenFetch: rejects an invalid proxy URL", () => {
+  assert.throws(() => createIpasenFetch("not a url"), /IPASEN_PROXY_URL/);
+  assert.throws(() => createIpasenFetch("socks5://127.0.0.1:1080"), /http/);
+});
+
+test("IpasenClient routes iPasen requests through IPASEN_PROXY_URL when set", async () => {
+  const targetPaths: string[] = [];
+  const target = http.createServer((req, res) => {
+    targetPaths.push(`${req.method} ${req.url}`);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ access_token: "via-proxy" }));
+  });
+  // Minimal HTTP CONNECT proxy, like the one in front of production.
+  const tunnels: string[] = [];
+  const proxy = http.createServer((_req, res) => {
+    res.writeHead(405);
+    res.end();
+  });
+  proxy.on("connect", (req, clientSocket, head) => {
+    tunnels.push(req.url ?? "");
+    const [host, port] = (req.url ?? "").split(":");
+    const upstream = net.connect(Number(port), host, () => {
+      clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length) upstream.write(head);
+      upstream.pipe(clientSocket);
+      clientSocket.pipe(upstream);
+    });
+    upstream.on("error", () => clientSocket.destroy());
+    clientSocket.on("error", () => upstream.destroy());
+  });
+  const listen = (server: http.Server) =>
+    new Promise<number>((resolve) =>
+      server.listen(0, "127.0.0.1", () => resolve((server.address() as net.AddressInfo).port)),
+    );
+  const targetPort = await listen(target);
+  const proxyPort = await listen(proxy);
+
+  const previous = process.env.IPASEN_PROXY_URL;
+  process.env.IPASEN_PROXY_URL = `http://127.0.0.1:${proxyPort}`;
+  try {
+    const { store, getState } = memoryStore({ username: "parent1", password: "secret-password" });
+    const client = new IpasenClient({
+      store,
+      baseUrl: `http://127.0.0.1:${targetPort}/api/public/`,
+      timeoutMs: 5_000,
+    });
+    assert.deepEqual(await client.login(), { ok: true });
+    assert.equal(getState().accessToken, "via-proxy");
+    assert.deepEqual(tunnels, [`127.0.0.1:${targetPort}`]);
+    assert.deepEqual(targetPaths, ["POST /api/public/security/oauth/token"]);
+  } finally {
+    if (previous === undefined) delete process.env.IPASEN_PROXY_URL;
+    else process.env.IPASEN_PROXY_URL = previous;
+    proxy.closeAllConnections();
+    target.closeAllConnections();
+    await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    await new Promise<void>((resolve) => target.close(() => resolve()));
+  }
 });
