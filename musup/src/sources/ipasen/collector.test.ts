@@ -14,6 +14,7 @@ const { collectPolledSources, registerSources, resetSourceAlertStateForTests } =
   "../registry.js"
 );
 const { runDigest } = await import("../../digest/digestService.js");
+const { markExistingMessagesUnprocessed } = await import("../../digest/messageStore.js");
 const { IpasenClient } = await import("./client.js");
 const {
   FAKE_ANA_CONSERVATORIO,
@@ -33,6 +34,8 @@ const {
 const {
   deleteIpasenAccount,
   getIpasenAccount,
+  listIpasenAccounts,
+  listPublicIpasenAccounts,
   updateIpasenAccount,
   upsertIpasenAccount,
 } = await import("./configStore.js");
@@ -40,17 +43,17 @@ const { createFileSessionStore, writeIpasenCredentials } = await import("./crede
 
 let fakeApi: InstanceType<typeof FakeIpasenApi>;
 let accountId = "";
+const fakeApisByAccount = new Map<string, InstanceType<typeof FakeIpasenApi>>();
 
 before(async () => {
   await initDatabase();
   initStore();
   updateSettings({ summarizationEnabled: true });
-  fakeApi = new FakeIpasenApi();
   setIpasenClientFactory(
     (id) =>
       new IpasenClient({
         store: createFileSessionStore(id),
-        fetchImpl: fakeApi.createFetch(),
+        fetchImpl: fakeApisByAccount.get(id)!.createFetch(),
       }),
   );
   registerSources([ipasenSource]);
@@ -60,20 +63,33 @@ after(() => {
   resetIpasenClientFactory();
 });
 
-async function setupFreshAccount(): Promise<string> {
-  if (accountId) deleteIpasenAccount(accountId);
-  clearSourceSeen("ipasen");
-  resetSourceAlertStateForTests();
-  fakeApi = new FakeIpasenApi();
+async function addConnectedAccount(
+  label: string,
+  username: string,
+  api: InstanceType<typeof FakeIpasenApi>,
+): Promise<string> {
   const created = upsertIpasenAccount({
-    label: "Mum",
-    username: "parent1",
+    label,
+    username,
     password: "secret-password",
     enabled: true,
   });
-  accountId = created.id;
-  const connected = await connectIpasenAccount(accountId);
+  fakeApisByAccount.set(created.id, api);
+  const connected = await connectIpasenAccount(created.id);
   assert.equal(connected.ok, true);
+  return created.id;
+}
+
+async function setupFreshAccount(): Promise<string> {
+  for (const account of listIpasenAccounts()) deleteIpasenAccount(account.id);
+  fakeApisByAccount.clear();
+  clearSourceSeen("ipasen");
+  markExistingMessagesUnprocessed();
+  fs.rmSync(path.join(process.env.DATA_DIR!, "messages"), { recursive: true, force: true });
+  initStore();
+  resetSourceAlertStateForTests();
+  fakeApi = new FakeIpasenApi();
+  accountId = await addConnectedAccount("Mum", "parent1", fakeApi);
   return accountId;
 }
 
@@ -507,4 +523,329 @@ test("post-retry 401 and non-401 bad-password login both transition to needs_log
     listEvents(50).filter((e) => e.type === "source.ipasen.needs_login").length,
     alertsBefore + 1,
   );
+});
+
+async function setupSecondAccount(
+  configure: (api: InstanceType<typeof FakeIpasenApi>) => void = () => {},
+): Promise<{ dadId: string; dadApi: InstanceType<typeof FakeIpasenApi> }> {
+  const dadApi = new FakeIpasenApi(fakeApi.today);
+  configure(dadApi);
+  const dadId = await addConnectedAccount("Dad", "parent2", dadApi);
+  return { dadId, dadApi };
+}
+
+function addRecentGrade(api: InstanceType<typeof FakeIpasenApi>, activity: string): void {
+  const englishActivities = (
+    api.activityGradesByEnrollment[FAKE_ANA_SCHOOL]![0]!.subjects as any[]
+  )[0].activities;
+  englishActivities.push({
+    description_activity: activity,
+    start_date: formatSpanishDate(api.today),
+    professor: "Molina",
+    diary_score: [{ delivery_date: formatSpanishDate(api.today), note: 6 }],
+  });
+}
+
+for (const order of ["Mum first", "Dad first"] as const) {
+  test(`two accounts sharing children emit each school item once (${order})`, async () => {
+    const mumId = await setupFreshAccount();
+    // Reverse Dad's child order to ensure shared-child labels are order-independent too.
+    const { dadId } = await setupSecondAccount((api) => {
+      api.infoSessionSons.reverse();
+    });
+    // Dad's own name for Ana must not leak: Mum's account is the first enabled one.
+    const dadAna = getIpasenAccount(dadId)!.children.find((c) => c.simpleName === "Ana")!;
+    updateIpasenAccount(dadId, { children: [{ key: dadAna.key, displayName: "Annie" }] });
+
+    const [firstId, secondId] = order === "Mum first" ? [mumId, dadId] : [dadId, mumId];
+    const first = await collectIpasenAccount(getIpasenAccount(firstId)!, { now: fakeApi.today });
+    const second = await collectIpasenAccount(getIpasenAccount(secondId)!, { now: fakeApi.today });
+    const all = [...first, ...second];
+
+    assert.equal(
+      all.filter((i) => i.kind === "message" && i.text.includes("Repasad la unidad 1")).length,
+      1,
+    );
+    const sharedExcursion = all.filter(
+      (i) => i.kind === "message" && i.text.includes("vamos de excursión"),
+    );
+    assert.equal(sharedExcursion.length, 1);
+    assert.equal(sharedExcursion[0]!.threadId, "ipasen:shared:ana prueba+pablo prueba");
+    assert.equal(sharedExcursion[0]!.threadLabel, "Ana & Pablo (iPasen)");
+
+    assert.equal(all.filter((i) => i.kind === "grade" && i.text.includes("Speaking")).length, 1);
+    assert.equal(all.filter((i) => i.kind === "activity" && i.text.includes("Unit 2 Exam")).length, 1);
+    assert.equal(all.filter((i) => i.kind === "term_grade" && i.text.includes("1ª Evaluación")).length, 1);
+    assert.equal(all.filter((i) => i.kind === "absence").length, 2);
+    assert.equal(all.filter((i) => i.kind === "authorization").length, 1);
+    assert.equal(all.filter((i) => i.kind === "notice").length, 1);
+    assert.equal(all.filter((i) => i.kind === "event").length, 1);
+    assert.equal(new Set(all.map((i) => i.id)).size, all.length);
+
+    // The second account only adds its own signature.
+    assert.deepEqual(
+      second.map((i) => i.kind),
+      ["signature"],
+    );
+
+    const anaSchoolLabels = new Set(
+      all
+        .filter((i) => i.threadId === `ipasen:enrollment:${FAKE_ANA_SCHOOL}`)
+        .map((i) => i.threadLabel),
+    );
+    assert.deepEqual([...anaSchoolLabels], ["Ana · CEIP Test (iPasen)"]);
+  });
+}
+
+test("digest with two parent accounts delivers each shared item once and each parent's signature separately", async () => {
+  await setupFreshAccount();
+  await setupSecondAccount();
+
+  const promptsSent: string[] = [];
+  const deliveredBlocks: string[] = [];
+  const result = await runDigest({
+    summarize: async (prompt) => {
+      promptsSent.push(prompt);
+      return JSON.stringify({ askedText: "asks", emptySummaryText: "Nothing new", chats: [] });
+    },
+    targets: [
+      {
+        name: "test-target",
+        sendText: async (html) => {
+          deliveredBlocks.push(html);
+        },
+        sendPhoto: async () => {},
+      },
+    ],
+  });
+
+  assert.equal(result.status, "ok");
+  assert.equal(promptsSent.length, 1);
+  assert.equal((promptsSent[0]!.match(/Repasad la unidad 1/g) ?? []).length, 1);
+  assert.equal((promptsSent[0]!.match(/Elecciones Consejo Escolar/g) ?? []).length, 1);
+
+  const delivered = deliveredBlocks.join("\n\n");
+  assert.equal((delivered.match(/Speaking: 10/g) ?? []).length, 1);
+  assert.equal((delivered.match(/Unit 2 Exam/g) ?? []).length, 1);
+  assert.equal((delivered.match(/Festivo local/g) ?? []).length, 1);
+  assert.equal((delivered.match(/Excursión al museo/g) ?? []).length, 1);
+  assert.ok(delivered.includes("School · Mum (iPasen)"));
+  assert.ok(delivered.includes("School · Dad (iPasen)"));
+  assert.equal((delivered.match(/Autorización fotos escolares/g) ?? []).length, 2);
+});
+
+test("account added after another has run emits only new items, without a baseline flood", async () => {
+  const mumId = await setupFreshAccount();
+  const oldDate = formatSpanishDate(addUtcDays(fakeApi.today, -30));
+  const olderStart = formatSpanishDate(addUtcDays(fakeApi.today, -60));
+  const addHistoricalItems = (api: InstanceType<typeof FakeIpasenApi>) => {
+    api.termGradesByEnrollment[FAKE_ANA_SCHOOL]!.push({
+      course: "Evaluación Inicial",
+      dateStart: olderStart,
+      dateFinish: oldDate,
+      grades: [{ subject: "Lengua", grade: "7" }],
+    });
+    api.homeProcesses.push(
+      { id: "N_OLD", title: "Old notice", date: oldDate, detail: "Old detail" },
+      { id: "N_UNDATED", title: "Undated legacy notice", detail: "Legacy detail" },
+    );
+    api.authorizationsByEnrollment[FAKE_ANA_SCHOOL]!.push({
+      aluatprotut: "AUT_OLD",
+      motive: "Past October trip",
+      signature: false,
+      signaturePeriod: `${olderStart} - ${oldDate}`,
+      hasAmount: false,
+    });
+    api.pendingSignatures.push({
+      id: 99,
+      description: "Old September form",
+      sendBy: "Secretaría",
+      date: oldDate,
+    });
+  };
+  addHistoricalItems(fakeApi);
+
+  const mumFirst = await collectIpasenAccount(getIpasenAccount(mumId)!, { now: fakeApi.today });
+  assert.ok(mumFirst.length > 0);
+
+  addRecentGrade(fakeApi, "Listening");
+  const { dadId } = await setupSecondAccount((api) => {
+    addHistoricalItems(api);
+    addRecentGrade(api, "Listening");
+  });
+
+  const dadFirst = await collectIpasenAccount(getIpasenAccount(dadId)!, { now: fakeApi.today });
+  const mumIds = new Set(mumFirst.map((i) => i.id));
+  assert.equal(
+    dadFirst.some((i) => mumIds.has(i.id)),
+    false,
+  );
+  assert.deepEqual(dadFirst.map((i) => i.kind).sort(), ["grade", "signature"]);
+  assert.match(dadFirst.find((i) => i.kind === "grade")!.text, /Listening: 6/);
+  assert.match(dadFirst.find((i) => i.kind === "signature")!.text, /Autorización fotos escolares/);
+
+  const mumSecond = await collectIpasenAccount(getIpasenAccount(mumId)!, { now: fakeApi.today });
+  assert.equal(mumSecond.length, 0);
+});
+
+test("a child only on the second account is still collected and flagged as not shared", async () => {
+  const mumId = await setupFreshAccount();
+  const { dadId } = await setupSecondAccount((api) => {
+    api.infoSessionSons.push({
+      fullname: "Lucía Otra",
+      simpleName: "Lucía",
+      enrollment: "2001",
+      course: "1º ESO",
+      unity: "1ºB",
+      tutor: "Pérez, Juan",
+      description: "IES Test",
+      centerCode: "C3",
+    });
+    api.activityGradesByEnrollment["2001"] = [
+      {
+        description: "1ª Evaluación",
+        subjects: [
+          {
+            name: "Historia",
+            activities: [
+              {
+                description_activity: "Roma",
+                start_date: formatSpanishDate(api.today),
+                professor: "Pérez, Juan",
+                diary_score: [{ delivery_date: formatSpanishDate(api.today), note: 7 }],
+              },
+              {
+                description_activity: "Prehistoria antigua",
+                start_date: formatSpanishDate(addUtcDays(api.today, -30)),
+                professor: "Pérez, Juan",
+                diary_score: [{ note: 8 }],
+              },
+            ],
+          },
+        ],
+      },
+    ];
+  });
+
+  await collectIpasenAccount(getIpasenAccount(mumId)!, { now: fakeApi.today });
+  const dadItems = await collectIpasenAccount(getIpasenAccount(dadId)!, { now: fakeApi.today });
+  const lucia = dadItems.find((i) => i.kind === "grade" && i.text.includes("Roma"));
+  assert.ok(lucia);
+  assert.equal(lucia.threadId, "ipasen:enrollment:2001");
+  assert.equal(lucia.threadLabel, "Lucía · 1ºB (iPasen)");
+  assert.equal(
+    dadItems.some((i) => i.text.includes("Prehistoria antigua")),
+    false,
+  );
+
+  const dadPublic = listPublicIpasenAccounts().find((a) => a.id === dadId)!;
+  const childTracking = Object.fromEntries(
+    dadPublic.children.map((c) => [c.simpleName, c.alsoTrackedBy]),
+  );
+  assert.deepEqual(childTracking, { Ana: ["Mum"], Pablo: ["Mum"], Lucía: [] });
+});
+
+test("children match across accounts by enrollment first, then folded full name", async () => {
+  await setupFreshAccount();
+  const { dadId } = await setupSecondAccount((api) => {
+    api.infoSessionSons = [
+      // Same enrollment as Mum's Ana, different full name -> matched by enrollment first.
+      {
+        fullname: "Ana Prueba López",
+        simpleName: "Ana",
+        enrollment: FAKE_ANA_SCHOOL,
+        course: "3º Primaria",
+        unity: "3ºA",
+        description: "CEIP Test",
+        centerCode: "C1",
+      },
+      // Different enrollment from Mum's Pablo (1002), same folded full name -> matched by name.
+      {
+        fullname: "PABLO PRUEBA",
+        simpleName: "Pablo",
+        enrollment: "3001",
+        description: "Escuela de Música",
+        centerCode: "C4",
+      },
+    ];
+  });
+
+  const mumPublic = listPublicIpasenAccounts().find((a) => a.id === accountId)!;
+  const mumAna = mumPublic.children.find((c) => c.simpleName === "Ana")!;
+  const mumPablo = mumPublic.children.find((c) => c.simpleName === "Pablo")!;
+  assert.deepEqual(mumAna.alsoTrackedBy, ["Dad"]);
+  assert.deepEqual(mumPablo.alsoTrackedBy, ["Dad"]);
+
+  // Disabling all centres under Dad's Pablo (or disabling Dad's Ana) stops reporting Dad as tracking them.
+  const dadAccount = getIpasenAccount(dadId)!;
+  const dadAna = dadAccount.children.find((c) => c.simpleName === "Ana")!;
+  const dadPablo = dadAccount.children.find((c) => c.simpleName === "Pablo")!;
+  updateIpasenAccount(dadId, {
+    children: [
+      { key: dadAna.key, enabled: false },
+      { key: dadPablo.key, enabled: true, centres: [{ enrollment: "3001", enabled: false }] },
+    ],
+  });
+  const refreshed = listPublicIpasenAccounts().find((a) => a.id === accountId)!;
+  assert.deepEqual(refreshed.children.find((c) => c.simpleName === "Ana")!.alsoTrackedBy, []);
+  assert.deepEqual(refreshed.children.find((c) => c.simpleName === "Pablo")!.alsoTrackedBy, []);
+});
+
+test("signatures and the pending-signature fallback stay per account", async () => {
+  const mumId = await setupFreshAccount();
+  const { dadId, dadApi } = await setupSecondAccount();
+
+  const mumItems = await collectIpasenAccount(getIpasenAccount(mumId)!, { now: fakeApi.today });
+  const dadItems = await collectIpasenAccount(getIpasenAccount(dadId)!, { now: fakeApi.today });
+  const signatures = [...mumItems, ...dadItems].filter((i) => i.kind === "signature");
+  assert.deepEqual(
+    signatures.map((i) => i.threadLabel),
+    ["School · Mum (iPasen)", "School · Dad (iPasen)"],
+  );
+  assert.notEqual(signatures[0]!.id, signatures[1]!.id);
+
+  fakeApi.timeoutSignatures = true;
+  dadApi.timeoutSignatures = true;
+  fakeApi.signatureHomeCount = 3;
+  dadApi.signatureHomeCount = 3;
+  const mumFallback = await collectIpasenAccount(getIpasenAccount(mumId)!, { now: fakeApi.today });
+  const dadFallback = await collectIpasenAccount(getIpasenAccount(dadId)!, { now: fakeApi.today });
+  const mumFb = mumFallback.find((i) => i.facts?.fallback);
+  const dadFb = dadFallback.find((i) => i.facts?.fallback);
+  assert.ok(mumFb);
+  assert.ok(dadFb);
+  assert.equal(mumFb.threadLabel, "School · Mum (iPasen)");
+  assert.equal(dadFb.threadLabel, "School · Dad (iPasen)");
+  assert.notEqual(mumFb.id, dadFb.id);
+});
+
+test("one account failing (needs login or timeout) does not stop the other account's items", async () => {
+  const mumId = await setupFreshAccount();
+  const { dadId } = await setupSecondAccount();
+  fakeApi.alwaysRejectGet401 = true;
+
+  const emittedOn401: string[] = [];
+  await ipasenSource.collect((items) => {
+    for (const item of items) emittedOn401.push(item.text);
+  });
+
+  assert.equal(getIpasenAccount(mumId)!.status, "needs_login");
+  assert.equal(getIpasenAccount(dadId)!.status, "ok");
+  assert.ok(emittedOn401.some((text) => text.includes("Speaking: 10")));
+  assert.ok(emittedOn401.some((text) => text.includes("Repasad la unidad 1")));
+
+  // Also verify request timeouts on one account do not block the other.
+  const mumId2 = await setupFreshAccount();
+  const { dadId: dadId2 } = await setupSecondAccount();
+  fakeApi.timeoutRequests = true;
+
+  const emittedOnTimeout: string[] = [];
+  await ipasenSource.collect((items) => {
+    for (const item of items) emittedOnTimeout.push(item.text);
+  });
+
+  assert.equal(getIpasenAccount(mumId2)!.status, "error");
+  assert.equal(getIpasenAccount(dadId2)!.status, "ok");
+  assert.ok(emittedOnTimeout.some((text) => text.includes("Speaking: 10")));
+  assert.ok(emittedOnTimeout.some((text) => text.includes("Repasad la unidad 1")));
 });

@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { getSourceConfig, setSourceConfig } from "../../db/database.js";
 import type { SourceHealthState } from "../types.js";
-import type { IpasenChild } from "./client.js";
+import { foldText, type IpasenChild } from "./client.js";
 import {
   deleteIpasenCredentials,
   hasIpasenPassword,
@@ -44,7 +44,13 @@ export type IpasenAccountConfig = {
   lastSyncAt?: string;
 };
 
-export type PublicIpasenAccount = IpasenAccountConfig & {
+export type PublicIpasenChild = IpasenChildConfig & {
+  /** Labels of other enabled accounts that also track this child. */
+  alsoTrackedBy: string[];
+};
+
+export type PublicIpasenAccount = Omit<IpasenAccountConfig, "children"> & {
+  children: PublicIpasenChild[];
   passwordSet: boolean;
 };
 
@@ -83,7 +89,42 @@ export function getIpasenAccount(id: string): IpasenAccountConfig | undefined {
   return loadRawAccounts().find((a) => a.id === id);
 }
 
-export function toPublicIpasenAccount(account: IpasenAccountConfig): PublicIpasenAccount {
+/** Same child across accounts: a shared enrollment first, else the same folded full name. */
+export function findSameIpasenChild(
+  children: IpasenChildConfig[],
+  child: IpasenChildConfig,
+): IpasenChildConfig | undefined {
+  const enrollments = new Set(child.centres.map((c) => c.enrollment).filter(Boolean));
+  const fullname = foldText(child.fullname);
+  return (
+    children.find((c) => c.centres.some((centre) => enrollments.has(centre.enrollment))) ??
+    (fullname ? children.find((c) => foldText(c.fullname) === fullname) : undefined)
+  );
+}
+
+function trackedChildren(account: IpasenAccountConfig): IpasenChildConfig[] {
+  return account.enabled
+    ? account.children.filter((c) => c.enabled && c.centres.some((centre) => centre.enabled))
+    : [];
+}
+
+/** The child config used for labels: the first enabled account tracking the child wins. */
+export function resolveIpasenChildDisplay(
+  accounts: IpasenAccountConfig[],
+  child: IpasenChildConfig,
+): IpasenChildConfig {
+  for (const account of accounts) {
+    const match = findSameIpasenChild(trackedChildren(account), child);
+    if (match) return match;
+  }
+  return child;
+}
+
+function toPublicIpasenAccount(
+  account: IpasenAccountConfig,
+  accounts: IpasenAccountConfig[],
+): PublicIpasenAccount {
+  const others = accounts.filter((a) => a.id !== account.id);
   return {
     id: account.id,
     label: account.label,
@@ -92,6 +133,9 @@ export function toPublicIpasenAccount(account: IpasenAccountConfig): PublicIpase
     children: account.children.map((child) => ({
       ...child,
       centres: child.centres.map((centre) => ({ ...centre })),
+      alsoTrackedBy: others
+        .filter((other) => findSameIpasenChild(trackedChildren(other), child))
+        .map((other) => other.label),
     })),
     status: account.status,
     statusDetail: account.statusDetail,
@@ -103,7 +147,8 @@ export function toPublicIpasenAccount(account: IpasenAccountConfig): PublicIpase
 }
 
 export function listPublicIpasenAccounts(): PublicIpasenAccount[] {
-  return loadRawAccounts().map(toPublicIpasenAccount);
+  const accounts = loadRawAccounts();
+  return accounts.map((account) => toPublicIpasenAccount(account, accounts));
 }
 
 export function upsertIpasenAccount(input: {
@@ -172,7 +217,7 @@ export function upsertIpasenAccount(input: {
     accounts.push(next);
   }
   saveRawAccounts(accounts);
-  return toPublicIpasenAccount(next);
+  return toPublicIpasenAccount(next, accounts);
 }
 
 export function updateIpasenAccount(
@@ -264,7 +309,7 @@ export function updateIpasenAccount(
 
   accounts[index] = next;
   saveRawAccounts(accounts);
-  return toPublicIpasenAccount(next);
+  return toPublicIpasenAccount(next, accounts);
 }
 
 export function mergeDiscoveredChildren(
@@ -330,7 +375,7 @@ export function updateIpasenAccountState(
 
   accounts[index] = next;
   saveRawAccounts(accounts);
-  return toPublicIpasenAccount(next);
+  return toPublicIpasenAccount(next, accounts);
 }
 
 export function deleteIpasenAccount(id: string): boolean {

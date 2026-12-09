@@ -21,6 +21,7 @@ import {
 import {
   getIpasenAccount,
   listIpasenAccounts,
+  resolveIpasenChildDisplay,
   updateIpasenAccountState,
   type IpasenAccountConfig,
   type IpasenCentreConfig,
@@ -203,13 +204,16 @@ export async function collectIpasenAccount(
 ): Promise<SourceItem[]> {
   if (!account.enabled) return [];
 
+  // `child` is the display config (first enabled account tracking it) so labels match across accounts.
   const activeCentres: Array<{ child: IpasenChildConfig; centre: IpasenCentreConfig }> = [];
   const enrollmentNames = new Map<string, string>();
+  const allAccounts = listIpasenAccounts();
   for (const child of account.children) {
+    const displayChild = resolveIpasenChildDisplay(allAccounts, child);
     for (const centre of child.centres) {
-      enrollmentNames.set(centre.enrollment, child.displayName);
+      enrollmentNames.set(centre.enrollment, displayChild.displayName);
       if (child.enabled && centre.enabled) {
-        activeCentres.push({ child, centre });
+        activeCentres.push({ child: displayChild, centre });
       }
     }
   }
@@ -223,7 +227,6 @@ export async function collectIpasenAccount(
   let seq = 0;
   const nextTs = () => baseTs + Math.floor(seq++ / 1000);
 
-  const client = clientFactory(account.id);
   const items: SourceItem[] = [];
   const pendingSeen: Array<{ itemId: string; payload?: string }> = [];
   const pendingSeenKeys = new Set<string>();
@@ -239,16 +242,22 @@ export async function collectIpasenAccount(
     pendingSeen.push({ itemId, payload });
   };
 
-  const schoolThreadId = `ipasen:account:${account.id}:school`;
-  const schoolThreadLabel = `School · ${account.label} (iPasen)`;
-  const accountBaselineKey = `${account.id}:baseline:account`;
+  // Seen keys: school content is keyed by its own id (shared across accounts);
+  // signatures and the account baseline are per guardian account.
+  const accountKey = `account:${account.id}`;
+  const schoolThreadId = "ipasen:school";
+  const schoolThreadLabel = "School (iPasen)";
+  const signatureThreadId = `ipasen:account:${account.id}:school`;
+  const signatureThreadLabel = `School · ${account.label} (iPasen)`;
+  const accountBaselineKey = `${accountKey}:baseline`;
   const isAccountFirstRun = !isSeen(accountBaselineKey);
 
   try {
+    const client = clientFactory(account.id);
     // 1. Home screen: notices + signature inbox counter
     const home = await client.getHome();
     for (const notice of home.processes) {
-      const seenKey = `${account.id}:notice:${notice.id}`;
+      const seenKey = `notice:${notice.id}`;
       if (isSeen(seenKey)) continue;
       queueSeen(seenKey);
 
@@ -277,7 +286,7 @@ export async function collectIpasenAccount(
       try {
         const docs = await client.getPendingSignatures();
         for (const doc of docs) {
-          const seenKey = `${account.id}:sign:${doc.id}`;
+          const seenKey = `${accountKey}:sign:${doc.id}`;
           if (isSeen(seenKey)) continue;
           queueSeen(seenKey);
 
@@ -289,8 +298,8 @@ export async function collectIpasenAccount(
           items.push({
             source: SOURCE_ID,
             id: `ipasen:${seenKey}`,
-            threadId: schoolThreadId,
-            threadLabel: schoolThreadLabel,
+            threadId: signatureThreadId,
+            threadLabel: signatureThreadLabel,
             timestamp: nextTs(),
             sender: doc.sentBy || "School",
             kind: "signature",
@@ -307,14 +316,14 @@ export async function collectIpasenAccount(
           accountId: account.id,
           error: formatErrorForEvent(account.id, sigErr),
         });
-        const fallbackKey = `${account.id}:signatures:${formatIsoDate(today)}:${home.pendingSignaturesCount}`;
+        const fallbackKey = `${accountKey}:signatures:${formatIsoDate(today)}:${home.pendingSignaturesCount}`;
         if (!isSeen(fallbackKey)) {
           queueSeen(fallbackKey);
           items.push({
             source: SOURCE_ID,
             id: `ipasen:${fallbackKey}`,
-            threadId: schoolThreadId,
-            threadLabel: schoolThreadLabel,
+            threadId: signatureThreadId,
+            threadLabel: signatureThreadLabel,
             timestamp: nextTs(),
             sender: "iPasen",
             kind: "signature",
@@ -351,7 +360,7 @@ export async function collectIpasenAccount(
       );
       if (matching.length === 0) continue;
 
-      const seenKey = `${account.id}:msg:${msg.id}`;
+      const seenKey = `msg:${msg.id}`;
       if (isSeen(seenKey)) continue;
 
       let fullText = msg.text;
@@ -386,8 +395,9 @@ export async function collectIpasenAccount(
           threadId = `ipasen:child:${onlyChild.key}`;
           threadLabel = `${onlyChild.displayName} (iPasen)`;
         } else {
-          const childKeys = uniqueChildren.map((c) => c.key).sort().join("+");
-          threadId = `ipasen:shared:${account.id}:${childKeys}`;
+          uniqueChildren.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+          const childKeys = uniqueChildren.map((c) => c.key).join("+");
+          threadId = `ipasen:shared:${childKeys}`;
           threadLabel = `${uniqueChildren.map((c) => c.displayName).join(" & ")} (iPasen)`;
         }
       }
@@ -416,7 +426,8 @@ export async function collectIpasenAccount(
     // 4. Per active centre: grades, new exams/activities, term grades, absences, authorizations
     for (const { child, centre } of activeCentres) {
       const { threadId, threadLabel } = threadForCentre(child, centre);
-      const baselineKey = `${account.id}:baseline:${centre.enrollment}`;
+      const enrollmentKey = `enrollment:${centre.enrollment}`;
+      const baselineKey = `${enrollmentKey}:baseline`;
       const isFirstRun = !isSeen(baselineKey);
 
       // 4a. Activity grades & ungraded exams/activities
@@ -428,14 +439,14 @@ export async function collectIpasenAccount(
         const rowDate = parseSpanishDate(row.date);
 
         if (isGraded) {
-          const entityKey = `${account.id}:grade_entity:${sha1Short([
+          const entityKey = `${enrollmentKey}:grade_entity:${sha1Short([
             centre.enrollment,
             row.period,
             row.subject,
             row.activity,
             row.date ?? "",
           ])}`;
-          const stateKey = `${account.id}:grade:${sha1Short([
+          const stateKey = `${enrollmentKey}:grade:${sha1Short([
             centre.enrollment,
             row.period,
             row.subject,
@@ -480,7 +491,7 @@ export async function collectIpasenAccount(
             },
           });
         } else {
-          const actKey = `${account.id}:activity:${sha1Short([
+          const actKey = `${enrollmentKey}:activity:${sha1Short([
             centre.enrollment,
             row.period,
             row.subject,
@@ -519,11 +530,11 @@ export async function collectIpasenAccount(
       const termPeriods = await client.getTermGrades(centre.enrollment);
       for (const period of termPeriods) {
         if (period.grades.length === 0) continue;
-        const termEntityKey = `${account.id}:term_entity:${sha1Short([
+        const termEntityKey = `${enrollmentKey}:term_entity:${sha1Short([
           centre.enrollment,
           period.term,
         ])}`;
-        const termStateKey = `${account.id}:term_grade:${sha1Short([
+        const termStateKey = `${enrollmentKey}:term_grade:${sha1Short([
           centre.enrollment,
           period.term,
           period.grades,
@@ -573,7 +584,7 @@ export async function collectIpasenAccount(
       // 4c. Absences
       const absences = await client.getAbsences(centre.enrollment);
       for (const abs of absences) {
-        const absKey = `${account.id}:absence:${centre.enrollment}:${abs.code}:${abs.justified ? "J" : "U"}`;
+        const absKey = `${enrollmentKey}:absence:${abs.code}:${abs.justified ? "J" : "U"}`;
         if (isSeen(absKey)) continue;
         queueSeen(absKey);
 
@@ -607,7 +618,7 @@ export async function collectIpasenAccount(
       const authorizations = await client.getAuthorizations(centre.enrollment);
       for (const auth of authorizations) {
         if (auth.signed) continue;
-        const authKey = `${account.id}:auth:${centre.enrollment}:${auth.id}`;
+        const authKey = `${enrollmentKey}:auth:${auth.id}`;
         if (isSeen(authKey)) continue;
         queueSeen(authKey);
 
@@ -645,7 +656,7 @@ export async function collectIpasenAccount(
         formatIsoDate(addUtcDays(today, AGENDA_DAYS_AHEAD)),
       );
       for (const ev of agendaEvents) {
-        const evKey = `${account.id}:event:${sha1Short([
+        const evKey = `event:${sha1Short([
           ev.initDate,
           ev.endDate ?? "",
           ev.initHour ?? "",

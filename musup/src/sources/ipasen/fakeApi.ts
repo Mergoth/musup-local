@@ -44,6 +44,7 @@ export class FakeIpasenApi {
   alwaysRejectGet401 = false;
   failEndpoints: Record<string, number> = {};
   timeoutSignatures = false;
+  timeoutRequests = false;
   signatureHomeCount = 1;
 
   // Mutable fixtures so tests can simulate grade changes, old messages, etc.
@@ -56,6 +57,7 @@ export class FakeIpasenApi {
   homeProcesses: Array<Record<string, unknown>>;
   pendingSignatures: Array<Record<string, unknown>>;
   agendaEvents: Array<Record<string, unknown>>;
+  infoSessionSons: Array<Record<string, unknown>>;
 
   constructor(today = new Date()) {
     this.today = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
@@ -329,6 +331,42 @@ export class FakeIpasenApi {
       },
     ];
 
+    this.infoSessionSons = [
+      {
+        fullname: "Ana Prueba",
+        simpleName: "Ana",
+        enrollment: FAKE_ANA_SCHOOL,
+        course: "3º Primaria",
+        unity: "3ºA",
+        tutor: "García López, Laura",
+        description: "CEIP Test",
+        centerCode: "C1",
+        age: 8,
+      },
+      {
+        fullname: "Ana Prueba",
+        simpleName: "Ana",
+        enrollment: FAKE_ANA_CONSERVATORIO,
+        course: "2º Elemental",
+        unity: "Piano",
+        tutor: "Sánchez, Pedro",
+        description: "Conservatorio Elemental",
+        centerCode: "C2",
+        age: 8,
+      },
+      {
+        fullname: "Pablo Prueba",
+        simpleName: "Pablo",
+        enrollment: FAKE_PABLO_SCHOOL,
+        course: "5 años",
+        unity: "5B",
+        tutor: "Ruiz, Marta",
+        description: "CEIP Test",
+        centerCode: "C1",
+        age: 5,
+      },
+    ];
+
     this.agendaEvents = [
       {
         initdate: threeDaysAheadStr,
@@ -485,92 +523,39 @@ export class FakeIpasenApi {
         return {
           "@class": "x",
           simpleName: "Tutor",
-          sons: [
-            {
-              fullname: "Ana Prueba",
-              simpleName: "Ana",
-              enrollment: FAKE_ANA_SCHOOL,
-              course: "3º Primaria",
-              unity: "3ºA",
-              tutor: "García López, Laura",
-              description: "CEIP Test",
-              centerCode: "C1",
-              age: 8,
-            },
-            {
-              fullname: "Ana Prueba",
-              simpleName: "Ana",
-              enrollment: FAKE_ANA_CONSERVATORIO,
-              course: "2º Elemental",
-              unity: "Piano",
-              tutor: "Sánchez, Pedro",
-              description: "Conservatorio Elemental",
-              centerCode: "C2",
-              age: 8,
-            },
-            {
-              fullname: "Pablo Prueba",
-              simpleName: "Pablo",
-              enrollment: FAKE_PABLO_SCHOOL,
-              course: "5 años",
-              unity: "5B",
-              tutor: "Ruiz, Marta",
-              description: "CEIP Test",
-              centerCode: "C1",
-              age: 5,
-            },
-          ],
+          sons: this.infoSessionSons,
         };
 
-      case "generales/home":
+      case "generales/home": {
+        const sonsByName = new Map<string, Array<Record<string, unknown>>>();
+        for (const son of this.infoSessionSons) {
+          const simpleName = String(son.simpleName || son.fullname || "");
+          const list = sonsByName.get(simpleName) ?? [];
+          list.push({
+            enrollment: son.enrollment,
+            denomination: son.description,
+            center: son.centerCode,
+            course: son.course,
+            unit: son.unity,
+            tutor: son.tutor,
+          });
+          sonsByName.set(simpleName, list);
+        }
         return [
           {
             processes: this.homeProcesses,
             notifications: [{ type: "FIRMAS", count: this.signatureHomeCount }],
             session: [
               {
-                sons: [
-                  {
-                    simpleName: "Ana",
-                    enrollment: [
-                      {
-                        enrollment: FAKE_ANA_SCHOOL,
-                        denomination: "CEIP Test",
-                        center: "C1",
-                        phone_centro: "900000000",
-                        web: "https://example.org",
-                        course: "3º Primaria",
-                        unit: "3ºA",
-                        tutor: "García López, Laura",
-                      },
-                      {
-                        enrollment: FAKE_ANA_CONSERVATORIO,
-                        denomination: "Conservatorio Elemental",
-                        center: "C2",
-                        course: "2º Elemental",
-                        unit: "Piano",
-                        tutor: "Sánchez, Pedro",
-                      },
-                    ],
-                  },
-                  {
-                    simpleName: "Pablo",
-                    enrollment: [
-                      {
-                        enrollment: FAKE_PABLO_SCHOOL,
-                        denomination: "CEIP Test",
-                        center: "C1",
-                        course: "5 años",
-                        unit: "5B",
-                        tutor: "Ruiz, Marta",
-                      },
-                    ],
-                  },
-                ],
+                sons: [...sonsByName.entries()].map(([simpleName, enrollment]) => ({
+                  simpleName,
+                  enrollment,
+                })),
               },
             ],
           },
         ];
+      }
 
       case "mensajeria/get-comunicaciones": {
         const page = Number(params.page || 1);
@@ -643,6 +628,11 @@ export class FakeIpasenApi {
       }
       const body = typeof init?.body === "string" ? init.body : "";
 
+      if (this.timeoutRequests) {
+        this.calls.push({ method, path: new URL(url).pathname, params: {}, headers, body });
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      }
+
       if (url.includes("firma/ipasen/bandeja-firma") && this.timeoutSignatures) {
         this.calls.push({ method, path: "firma/ipasen/bandeja-firma", params: {}, headers, body });
         throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
@@ -667,7 +657,7 @@ export class FakeIpasenApi {
         req.on("end", () => {
           const url = `http://127.0.0.1${req.url || "/"}`;
           const method = (req.method || "GET").toUpperCase();
-          if (url.includes("firma/ipasen/bandeja-firma") && this.timeoutSignatures) {
+          if (this.timeoutRequests || (url.includes("firma/ipasen/bandeja-firma") && this.timeoutSignatures)) {
             res.writeHead(504, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ success: false, errors: [{ status: 504, detail: "Timeout" }] }));
             return;

@@ -853,7 +853,15 @@ function renderIpasen() {
                         />
                         <div>
                           <div class="row-title">${escapeHtml(child.fullname)}</div>
-                          <div class="row-meta">${child.centres.length} centre(s)</div>
+                          <div class="row-meta">${[
+                            `${child.centres.length} centre(s)`,
+                            (child.alsoTrackedBy || []).length > 0
+                              ? `Also tracked through ${child.alsoTrackedBy.join(", ")}`
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .map(escapeHtml)
+                            .join(" · ")}</div>
                         </div>
                       </div>
                       <div class="ipasen-display-name-group">
