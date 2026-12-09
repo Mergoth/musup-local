@@ -633,11 +633,16 @@ export function createServer(): http.Server {
   });
 }
 
-export function startServer(port = config.port): http.Server {
+export function startServer(port = config.port, host = config.host): http.Server {
   const server = createServer();
-  server.listen(port, () => {
-    appLogger.info("HTTP server listening", { port });
-  });
+  const onListening = () => {
+    appLogger.info("HTTP server listening", { port, host: host || "all interfaces" });
+  };
+  if (host) {
+    server.listen(port, host, onListening);
+  } else {
+    server.listen(port, onListening);
+  }
 
   return server;
 }

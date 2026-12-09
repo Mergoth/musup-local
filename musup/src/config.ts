@@ -31,4 +31,6 @@ export const config = {
   telegramChatIds: [] as string[],
 
   port: Number(process.env.PORT || 8787),
+  // Empty means all interfaces (the default, needed inside Docker); set 127.0.0.1 for loopback only.
+  host: process.env.HOST?.trim() || "",
 };
