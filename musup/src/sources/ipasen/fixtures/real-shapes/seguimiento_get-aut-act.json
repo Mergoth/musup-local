@@ -1,0 +1,105 @@
+{
+  "params": {
+    "enrollment": "1002"
+  },
+  "body": {
+    "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONResponseImpl",
+    "success": true,
+    "message": "OK",
+    "data": [
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.AutorizacionActividadDTO",
+        "signature": true,
+        "motive": "motive 434",
+        "signaturePeriod": "signaturePeriod 435",
+        "aluatpro": "/MTE3MQ==",
+        "aluatprotut": "/MTE3Mg==",
+        "signatureDate": "04/10/2026",
+        "amount": 8,
+        "hasAmount": true
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.AutorizacionActividadDTO",
+        "signature": true,
+        "motive": "motive 436",
+        "signaturePeriod": "signaturePeriod 437",
+        "aluatpro": "/MTE3Mw==",
+        "aluatprotut": "/MTE3NA==",
+        "signatureDate": "05/10/2026",
+        "amount": 5,
+        "hasAmount": true
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.AutorizacionActividadDTO",
+        "signature": true,
+        "motive": "motive 438",
+        "signaturePeriod": "signaturePeriod 439",
+        "aluatpro": "/MTE3NQ==",
+        "aluatprotut": "/MTE3Ng==",
+        "signatureDate": "06/10/2026",
+        "amount": 17,
+        "hasAmount": true
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.AutorizacionActividadDTO",
+        "signature": true,
+        "motive": "motive 440",
+        "signaturePeriod": "signaturePeriod 441",
+        "aluatpro": "/MTE3Nw==",
+        "aluatprotut": "/MTE3OA==",
+        "signatureDate": "07/10/2026",
+        "amount": null,
+        "hasAmount": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.AutorizacionActividadDTO",
+        "signature": true,
+        "motive": "motive 442",
+        "signaturePeriod": "signaturePeriod 443",
+        "aluatpro": "/MTE3OQ==",
+        "aluatprotut": "/MTE4MA==",
+        "signatureDate": "08/10/2026",
+        "amount": null,
+        "hasAmount": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.AutorizacionActividadDTO",
+        "signature": true,
+        "motive": "motive 444",
+        "signaturePeriod": "signaturePeriod 445",
+        "aluatpro": "/MTE4MQ==",
+        "aluatprotut": "/MTE4Mg==",
+        "signatureDate": "09/10/2026",
+        "amount": null,
+        "hasAmount": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.AutorizacionActividadDTO",
+        "signature": true,
+        "motive": "motive 446",
+        "signaturePeriod": "signaturePeriod 447",
+        "aluatpro": "/MTE4Mw==",
+        "aluatprotut": "/MTE4NA==",
+        "signatureDate": "10/10/2026",
+        "amount": null,
+        "hasAmount": false
+      },
+      {
+        "@class": "es.juntadeandalucia.ced.seneca.seguimiento.models.dto.AutorizacionActividadDTO",
+        "signature": true,
+        "motive": "motive 448",
+        "signaturePeriod": "signaturePeriod 449",
+        "aluatpro": "/MTE4NQ==",
+        "aluatprotut": "/MTE4Ng==",
+        "signatureDate": "11/10/2026",
+        "amount": null,
+        "hasAmount": false
+      }
+    ],
+    "errors": [],
+    "meta": {
+      "@class": "es.juntadeandalucia.ced.seneca.commons.json.impl.JSONMetaImpl",
+      "version": "1.0"
+    }
+  }
+}
