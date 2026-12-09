@@ -30,6 +30,19 @@ export type MediaItem = {
 
 export const MAX_PICTURE_BYTES = 10 * 1024 * 1024;
 export const MAX_VOICE_SECONDS = 600;
+export const MAX_ATTACHMENT_DOWNLOAD_ATTEMPTS = 3;
+export const STUCK_DOWNLOAD_MS = 5 * 60 * 1000;
+
+export function isStuckDownload(
+  item: Pick<MediaItem, "status" | "updatedAt">,
+  now: Date = new Date(),
+  stuckDownloadMs: number = STUCK_DOWNLOAD_MS,
+): boolean {
+  if (item.status !== "downloading") return false;
+  const updatedAtMs = Date.parse(item.updatedAt);
+  if (!Number.isFinite(updatedAtMs)) return true;
+  return now.getTime() - updatedAtMs >= stuckDownloadMs;
+}
 
 export class AttachmentTooLargeError extends Error {
   readonly bytes: number;

@@ -733,9 +733,15 @@ label {
 }
 
 .setting-row {
+  display: grid;
   grid-template-columns: 112px minmax(0, 1fr);
   align-items: center;
   gap: 12px;
+  margin-top: 10px;
+}
+
+.setting-row > label {
+  margin-top: 0;
 }
 
 .setting-row > span {
@@ -786,7 +792,8 @@ label {
   min-width: 0;
 }
 
-.copy-to-all {
+.copy-to-all,
+.clear-secret-button {
   flex: 0 0 auto;
   min-height: var(--control-height);
   font-size: 13px;

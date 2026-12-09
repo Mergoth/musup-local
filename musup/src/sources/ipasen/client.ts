@@ -28,6 +28,8 @@
 export const IPASEN_DEFAULT_BASE_URL = "https://seneca.juntadeandalucia.es/api/public/";
 export const IPASEN_APP_VERSION = "12.10.1";
 export const IPASEN_USER_AGENT = `iPasen/${IPASEN_APP_VERSION}(Google Pixel 7;ANDROID 14;Scale/2.625)`;
+const IPASEN_MAX_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 export function getDefaultIpasenBaseUrl(): string {
   const configured = process.env.IPASEN_BASE_URL?.trim();
@@ -539,25 +541,73 @@ export class IpasenClient {
       }
     }
 
-    const res = await this.fetchImpl(url, {
-      method: "GET",
-      headers: {
-        "Accept-Charset": "utf-8",
-        "User-Agent": IPASEN_USER_AGENT,
-        Authorization: `Bearer ${token}`,
-      },
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
+    const baseOrigin = new URL(this.baseUrl).origin;
+    let currentUrl = new URL(url, this.baseUrl);
+    if (currentUrl.origin !== baseOrigin) {
+      throw new Error(`Refusing to send iPasen token to another host: ${currentUrl.host}`);
+    }
 
-    const renewed = res.headers.get("token-renew");
-    if (renewed) {
-      this.store.save({ accessToken: renewed });
+    let res: Response | undefined;
+    for (let hop = 0; hop <= IPASEN_MAX_REDIRECTS; hop += 1) {
+      res = await this.fetchImpl(currentUrl.toString(), {
+        method: "GET",
+        headers: {
+          "Accept-Charset": "utf-8",
+          "User-Agent": IPASEN_USER_AGENT,
+          Authorization: `Bearer ${token}`,
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+
+      // Defense in depth: reject if a custom fetchImpl followed a cross-origin redirect anyway.
+      if (res.url) {
+        const finalUrl = new URL(res.url, currentUrl);
+        if (finalUrl.origin !== baseOrigin) {
+          await res.body?.cancel().catch(() => {});
+          throw new Error(`Refusing redirect to another host: ${finalUrl.host}`);
+        }
+      }
+
+      if (!REDIRECT_STATUSES.has(res.status)) {
+        break;
+      }
+
+      const location = res.headers.get("location");
+      await res.body?.cancel().catch(() => {});
+      if (!location) {
+        throw new Error(`Redirect response (${res.status}) missing Location header`);
+      }
+
+      const nextUrl = new URL(location, currentUrl);
+      if (nextUrl.origin !== baseOrigin) {
+        throw new Error(`Refusing redirect to another host: ${nextUrl.host}`);
+      }
+      if (hop === IPASEN_MAX_REDIRECTS) {
+        throw new Error(`Too many redirects (max ${IPASEN_MAX_REDIRECTS})`);
+      }
+
+      const hopRenewed = res.headers.get("token-renew");
+      if (hopRenewed) {
+        token = hopRenewed;
+        this.store.save({ accessToken: hopRenewed });
+      }
+      currentUrl = nextUrl;
+    }
+
+    if (!res) {
+      throw new Error("No HTTP response received");
     }
 
     if (res.status === 401 && retry) {
       await res.body?.cancel().catch(() => {});
       this.store.save({ accessToken: undefined });
       return this.fetchAuthorized(url, false);
+    }
+
+    const renewed = res.headers.get("token-renew");
+    if (renewed && res.status !== 401) {
+      this.store.save({ accessToken: renewed });
     }
 
     return res;

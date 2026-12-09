@@ -227,8 +227,10 @@ function renderSettings() {
     state.modelDraft = loadModelDraft(state.settings);
   }
   showModelFields(state.modelTab);
+  const telegramTokenSet = Boolean(state.settings.telegramBotTokenSet);
   $("#telegram-bot-token").value = "";
-  $("#telegram-bot-token").placeholder = secretPlaceholder(state.settings.telegramBotTokenSet);
+  $("#telegram-bot-token").placeholder = secretPlaceholder(telegramTokenSet);
+  $("#clear-telegram-token-button").disabled = !telegramTokenSet;
   $("#telegram-chat-ids").value = (state.settings.telegramChatIds || []).join(", ");
   const missing = getMissingSummarySettings(state.settings);
   $("#settings-readiness").textContent = missing.length
@@ -319,9 +321,11 @@ function showModelFields(target) {
   for (const [field, selector] of Object.entries(modelFieldInputs)) {
     $(selector).value = values[field];
   }
-  $(modelFieldInputs.key).placeholder = secretPlaceholder(
-    state.settings?.[`${modelSettingKeys[target].key}Set`],
-  );
+  const keySet = Boolean(state.settings?.[`${modelSettingKeys[target].key}Set`]);
+  $(modelFieldInputs.key).placeholder = secretPlaceholder(keySet);
+  const clearKeyButton = $("#clear-llm-key-button");
+  clearKeyButton.disabled = !keySet;
+  clearKeyButton.setAttribute("aria-label", `Clear ${modelTabLabels[target]} API key`);
   $$(".model-tab").forEach((tab) => {
     const active = tab.dataset.modelTarget === target;
     tab.classList.toggle("active", active);
@@ -1214,6 +1218,26 @@ $("#save-llm-button").addEventListener("click", async () => {
   }
 });
 
+$("#clear-llm-key-button").addEventListener("click", async () => {
+  const button = $("#clear-llm-key-button");
+  const target = state.modelTab;
+  const keyName = modelSettingKeys[target].key;
+  button.disabled = true;
+  try {
+    if (state.modelDraft?.[target]) state.modelDraft[target].key = "";
+    await saveSettingsPatch(
+      { [keyName]: null },
+      "#llm-test-result",
+      `${modelTabLabels[target]} API key cleared.`,
+    );
+  } catch (err) {
+    $("#llm-test-result").className = "form-result error-text";
+    $("#llm-test-result").textContent =
+      err instanceof Error ? err.message : String(err);
+    showModelFields(state.modelTab);
+  }
+});
+
 $("#telegram-enabled").addEventListener("change", () => {
   saveToggleSetting(
     "#telegram-enabled",
@@ -1277,6 +1301,23 @@ $("#save-telegram-button").addEventListener("click", async () => {
     $("#telegram-test-result").className = "form-result error-text";
     $("#telegram-test-result").textContent =
       err instanceof Error ? err.message : String(err);
+  }
+});
+
+$("#clear-telegram-token-button").addEventListener("click", async () => {
+  const button = $("#clear-telegram-token-button");
+  button.disabled = true;
+  try {
+    await saveSettingsPatch(
+      { telegramBotToken: null },
+      "#telegram-test-result",
+      "Telegram bot token cleared.",
+    );
+  } catch (err) {
+    $("#telegram-test-result").className = "form-result error-text";
+    $("#telegram-test-result").textContent =
+      err instanceof Error ? err.message : String(err);
+    renderSettings();
   }
 });
 

@@ -4,13 +4,16 @@ import type { WAMessage } from "@whiskeysockets/baileys";
 import { appLogger } from "../appLogger.js";
 import { recordEvent } from "../db/database.js";
 import type { NormalizedMessage } from "../normalize.js";
-import { mediaDir, updateMediaItem, upsertMediaItem } from "./mediaStore.js";
+import { getMediaItem, mediaDir, updateMediaItem, upsertMediaItem } from "./mediaStore.js";
 import {
   AttachmentTooLargeError,
+  MAX_ATTACHMENT_DOWNLOAD_ATTEMPTS,
   MAX_PICTURE_BYTES,
   MAX_VOICE_SECONDS,
   classifyAttachment,
+  isStuckDownload,
   shouldDownloadAttachment,
+  type MediaItem,
 } from "./mediaTypes.js";
 import { withTimeout } from "./timeout.js";
 
@@ -97,6 +100,22 @@ export async function ingestMedia(
   }
 }
 
+export type AttachmentRetryOptions = {
+  maxAttempts?: number;
+  stuckDownloadMs?: number;
+  now?: Date;
+};
+
+export function canRetryAttachmentDownload(
+  item: Pick<MediaItem, "status" | "attempts" | "updatedAt">,
+  opts: AttachmentRetryOptions = {},
+): boolean {
+  const maxAttempts = opts.maxAttempts ?? MAX_ATTACHMENT_DOWNLOAD_ATTEMPTS;
+  if (item.attempts >= maxAttempts) return false;
+  if (item.status === "unavailable") return true;
+  return isStuckDownload(item, opts.now, opts.stuckDownloadMs);
+}
+
 // Records and downloads a message attachment (image or PDF). Returns true when ready to process.
 export async function ingestAttachment(
   input: {
@@ -106,24 +125,39 @@ export async function ingestAttachment(
     fileName: string;
   },
   download: AttachmentDownloader,
-  opts: { timeoutMs?: number; maxBytes?: number } = {},
+  opts: { timeoutMs?: number; maxBytes?: number } & AttachmentRetryOptions = {},
 ): Promise<boolean> {
   if (!shouldDownloadAttachment(input.fileName)) return false;
 
   const provisionalKind =
     path.extname(input.fileName.trim()).toLowerCase() === ".pdf" ? "document" : "picture";
-  if (
-    !upsertMediaItem({
-      messageId: input.mediaId,
-      parentMessageId: input.parentMessageId,
-      chatJid: input.chatJid,
-      kind: provisionalKind,
+  const inserted = upsertMediaItem({
+    messageId: input.mediaId,
+    parentMessageId: input.parentMessageId,
+    chatJid: input.chatJid,
+    kind: provisionalKind,
+    status: "downloading",
+    mimeType: "",
+    fileName: input.fileName,
+    attempts: 1,
+  });
+  if (!inserted) {
+    const existing = getMediaItem(input.mediaId);
+    if (!existing) return false;
+    if (!canRetryAttachmentDownload(existing, opts)) {
+      if (isStuckDownload(existing, opts.now, opts.stuckDownloadMs)) {
+        updateMediaItem(input.mediaId, {
+          status: "unavailable",
+          error: existing.error ?? "Download stuck after max attempts",
+        });
+      }
+      return false;
+    }
+    updateMediaItem(input.mediaId, {
       status: "downloading",
-      mimeType: "",
-      fileName: input.fileName,
-    })
-  ) {
-    return false;
+      attempts: existing.attempts + 1,
+      error: null,
+    });
   }
 
   const maxBytes = opts.maxBytes ?? MAX_PICTURE_BYTES;
@@ -133,7 +167,7 @@ export async function ingestAttachment(
       opts.timeoutMs ?? DOWNLOAD_TIMEOUT_MS,
     );
     if (downloaded.data.length > maxBytes) {
-      updateMediaItem(input.mediaId, { status: "skipped_too_large" });
+      updateMediaItem(input.mediaId, { status: "skipped_too_large", error: null });
       return false;
     }
 
@@ -145,6 +179,7 @@ export async function ingestAttachment(
         status: "done",
         resultText: null,
         error: null,
+        attempts: 0,
       });
       return false;
     }
@@ -160,6 +195,8 @@ export async function ingestAttachment(
       mimeType: classified.mimeType,
       status: "pending",
       filePath,
+      error: null,
+      attempts: 0,
     });
     return true;
   } catch (err) {

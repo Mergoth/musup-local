@@ -152,3 +152,68 @@ test("LLM test endpoint falls back to the stored key when the form key is empty"
   });
   assert.equal(llmAuthHeaders[1], "Bearer sk-from-form");
 });
+
+test("changing a model target URL without a new key clears only that target's stored key", async () => {
+  const targets = [
+    { urlKey: "llmApiUrl", keyName: "llmApiKey", setFlag: "llmApiKeySet" },
+    { urlKey: "visionApiUrl", keyName: "visionApiKey", setFlag: "visionApiKeySet" },
+    { urlKey: "transcriptionApiUrl", keyName: "transcriptionApiKey", setFlag: "transcriptionApiKeySet" },
+  ] as const;
+
+  for (const { urlKey, keyName, setFlag } of targets) {
+    const urlA = `https://${urlKey}.a.example/v1/chat/completions`;
+    const urlB = `https://${urlKey}.b.example/v1/chat/completions`;
+    const urlC = `https://${urlKey}.c.example/v1/chat/completions`;
+
+    // Seed URL A with key
+    const seeded = await putSettings({ [urlKey]: urlA, [keyName]: "sk-initial" });
+    assert.equal(seeded.status, 200);
+    assert.equal(seeded.body[setFlag], true);
+    assert.equal(getSettings()[keyName], "sk-initial");
+
+    // Same URL with empty key -> keeps the stored key
+    const sameUrlEmpty = await putSettings({ [urlKey]: urlA, [keyName]: "" });
+    assert.equal(sameUrlEmpty.body[setFlag], true);
+    assert.equal(getSettings()[keyName], "sk-initial");
+
+    // URL change with a new non-empty key -> stores the new key
+    const changedWithKey = await putSettings({ [urlKey]: urlB, [keyName]: "sk-new-host" });
+    assert.equal(changedWithKey.body[setFlag], true);
+    assert.equal(getSettings()[keyName], "sk-new-host");
+
+    // URL change without key (empty string) -> clears stored key
+    const changedEmptyKey = await putSettings({ [urlKey]: urlC, [keyName]: "" });
+    assert.equal(changedEmptyKey.body[setFlag], false);
+    assert.equal(getSettings()[keyName], "");
+
+    // Re-seed and test URL change with omitted key -> clears stored key
+    await putSettings({ [urlKey]: urlA, [keyName]: "sk-again" });
+    const changedOmittedKey = await putSettings({ [urlKey]: urlB });
+    assert.equal(changedOmittedKey.body[setFlag], false);
+    assert.equal(getSettings()[keyName], "");
+
+    // Explicit null still clears the key without touching the URL
+    await putSettings({ [urlKey]: urlB, [keyName]: "sk-to-clear" });
+    const clearedNull = await putSettings({ [keyName]: null });
+    assert.equal(clearedNull.body[setFlag], false);
+    assert.equal(getSettings()[keyName], "");
+    assert.equal(getSettings()[urlKey], urlB);
+  }
+
+  // Changing one target's URL does not affect another target's stored key, and null clears telegramBotToken
+  await putSettings({
+    llmApiUrl: "https://digest.example/v1",
+    llmApiKey: "sk-digest",
+    visionApiUrl: "https://vision.example/v1",
+    visionApiKey: "sk-vision",
+    telegramBotToken: "123:tg-secret",
+  });
+  const onlyDigestChanged = await putSettings({ llmApiUrl: "https://digest2.example/v1", llmApiKey: "" });
+  assert.equal(onlyDigestChanged.body.llmApiKeySet, false);
+  assert.equal(onlyDigestChanged.body.visionApiKeySet, true);
+  assert.equal(getSettings().visionApiKey, "sk-vision");
+
+  const clearedTg = await putSettings({ telegramBotToken: null });
+  assert.equal(clearedTg.body.telegramBotTokenSet, false);
+  assert.equal(getSettings().telegramBotToken, "");
+});

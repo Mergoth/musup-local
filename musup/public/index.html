@@ -290,20 +290,21 @@
                     <button class="secondary-button copy-to-all" type="button" data-field="model" title="Copy to all three models">⇉ copy to all</button>
                   </span>
                 </label>
-                <label class="setting-row">
-                  <span>API key</span>
+                <div class="setting-row">
+                  <label for="llm-api-key">API key</label>
                   <span class="input-with-action">
                     <input id="llm-api-key" name="llmApiKey" type="password" autocomplete="off" placeholder="Not set" />
+                    <button id="clear-llm-key-button" class="secondary-button clear-secret-button" type="button" aria-label="Clear Digest API key" disabled>Clear</button>
                     <button class="secondary-button copy-to-all" type="button" data-field="key" title="Copy to all three models">⇉ copy to all</button>
                   </span>
-                </label>
+                </div>
                 <div class="form-actions">
                   <button id="test-llm-button" class="secondary-button" type="button">
                     Test
                   </button>
                   <button id="save-llm-button" class="primary-button save-button" type="button">Save</button>
                 </div>
-                <p id="llm-test-result" class="form-result"></p>
+                <p id="llm-test-result" class="form-result" role="status"></p>
               </article>
             </div>
           </section>
@@ -345,10 +346,13 @@
                   </span>
                   <input id="telegram-enabled" type="checkbox" />
                 </label>
-                <label class="setting-row">
-                  <span>Bot token</span>
-                  <input id="telegram-bot-token" name="telegramBotToken" type="password" autocomplete="off" placeholder="Not set" />
-                </label>
+                <div class="setting-row">
+                  <label for="telegram-bot-token">Bot token</label>
+                  <span class="input-with-action">
+                    <input id="telegram-bot-token" name="telegramBotToken" type="password" autocomplete="off" placeholder="Not set" />
+                    <button id="clear-telegram-token-button" class="secondary-button clear-secret-button" type="button" aria-label="Clear Telegram bot token" disabled>Clear</button>
+                  </span>
+                </div>
                 <label class="setting-row">
                   <span>Chat IDs</span>
                   <input id="telegram-chat-ids" name="telegramChatIds" type="text" />
@@ -361,7 +365,7 @@
                     Save
                   </button>
                 </div>
-                <p id="telegram-test-result" class="form-result"></p>
+                <p id="telegram-test-result" class="form-result" role="status"></p>
               </article>
             </div>
           </section>

@@ -1,6 +1,13 @@
 import fs from "fs";
 import type { SendableMedia, WhatsappMessage } from "../digest/types.js";
-import { isPdfMedia, type MediaItem } from "./mediaTypes.js";
+import { isPdfMedia, type MediaItem, type MediaStatus } from "./mediaTypes.js";
+
+const SENDABLE_ATTACHMENT_STATUSES = new Set<MediaStatus>([
+  "pending",
+  "done",
+  "not_configured",
+  "failed",
+]);
 
 type MediaTextInput = Pick<MediaItem, "kind" | "status" | "resultText" | "error">;
 
@@ -49,7 +56,7 @@ function attachmentNote(item: MediaItem): string | undefined {
 }
 
 function toSendableAttachment(item: MediaItem): SendableMedia | undefined {
-  if (item.status !== "done" || !item.resultText?.trim()) return undefined;
+  if (!SENDABLE_ATTACHMENT_STATUSES.has(item.status)) return undefined;
   if (!item.filePath || !fs.existsSync(item.filePath)) return undefined;
   const kind =
     item.kind === "picture"

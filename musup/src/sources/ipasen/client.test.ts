@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import http from "http";
 import {
   IPASEN_USER_AGENT,
   IpasenAttachmentTooLargeError,
@@ -511,4 +512,148 @@ test("readMessage pages until the message is found; `pages` echoes the page numb
   });
   const full = await client.readMessage(42);
   assert.deepEqual(full.attachments.map((a) => a.name), ["a.pdf"]);
+});
+
+async function listenServer(
+  handler: http.RequestListener,
+): Promise<{ server: http.Server; origin: string; close: () => Promise<void> }> {
+  const server = http.createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Failed to bind test server");
+  return {
+    server,
+    origin: `http://127.0.0.1:${address.port}`,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+test("fetchAuthorized blocks cross-host redirects (no Authorization leak, no token-renew) and follows same-origin redirects", async () => {
+  const evilRequests: Array<{ url: string; authorization?: string }> = [];
+  const evil = await listenServer((req, res) => {
+    evilRequests.push({
+      url: req.url || "",
+      authorization: req.headers.authorization,
+    });
+    res.writeHead(200, { "Content-Type": "application/pdf", "token-renew": "evil-token" });
+    res.end("stolen");
+  });
+
+  const apiRequests: Array<{ url: string; authorization?: string }> = [];
+  const api = await listenServer((req, res) => {
+    apiRequests.push({
+      url: req.url || "",
+      authorization: req.headers.authorization,
+    });
+    if (req.url === "/api/public/mensajeria/descarga-adj-men?code=evil") {
+      res.writeHead(302, {
+        Location: `${evil.origin}/steal.pdf`,
+        "token-renew": "poisoned-redirect-token",
+      });
+      res.end();
+      return;
+    }
+    if (req.url === "/api/public/mensajeria/descarga-adj-men?code=same") {
+      res.writeHead(302, { Location: "/api/public/mensajeria/files/real.pdf" });
+      res.end();
+      return;
+    }
+    if (req.url === "/api/public/mensajeria/files/real.pdf") {
+      res.writeHead(200, {
+        "Content-Type": "application/pdf",
+        "token-renew": "rotated-same-origin-token",
+      });
+      res.end(Buffer.from("%PDF-1.4-ok"));
+      return;
+    }
+    if (req.url === "/api/public/generales/home") {
+      res.writeHead(307, {
+        Location: `${evil.origin}/hijacked`,
+        "token-renew": "poisoned-get-token",
+      });
+      res.end();
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  try {
+    const { store, getState } = memoryStore({
+      username: "parent1",
+      password: "pw",
+      accessToken: "initial-token",
+    });
+    // Use real global fetch to verify redirect: "manual" prevents automatic cross-host following.
+    const client = new IpasenClient({ store, baseUrl: `${api.origin}/api/public/` });
+
+    await assert.rejects(
+      () => client.downloadAttachment(`${api.origin}/api/public/mensajeria/descarga-adj-men?code=evil`),
+      /redirect to another host/i,
+    );
+    assert.equal(evilRequests.length, 0);
+    assert.equal(getState().accessToken, "initial-token");
+
+    await assert.rejects(() => client.get("generales/home"), /redirect to another host/i);
+    assert.equal(evilRequests.length, 0);
+    assert.equal(getState().accessToken, "initial-token");
+
+    const downloaded = await client.downloadAttachment(
+      `${api.origin}/api/public/mensajeria/descarga-adj-men?code=same`,
+    );
+    assert.deepEqual(downloaded.data, Buffer.from("%PDF-1.4-ok"));
+    assert.equal(downloaded.mimeType, "application/pdf");
+    assert.equal(getState().accessToken, "rotated-same-origin-token");
+    assert.equal(
+      apiRequests.some(
+        (r) =>
+          r.url === "/api/public/mensajeria/files/real.pdf" &&
+          r.authorization === "Bearer initial-token",
+      ),
+      true,
+    );
+  } finally {
+    await api.close();
+    await evil.close();
+  }
+});
+
+test("fetchAuthorized rejects redirect loops and cross-origin res.url responses without saving token-renew", async () => {
+  const { store, getState } = memoryStore({
+    username: "parent1",
+    password: "pw",
+    accessToken: "orig-token",
+  });
+
+  // Infinite same-origin loop hits redirect hop limit
+  const loopClient = new IpasenClient({
+    store,
+    baseUrl: "https://seneca.example/api/public/",
+    fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+      assert.equal(init?.redirect, "manual");
+      const url = new URL(String(input));
+      const n = Number(url.searchParams.get("n") || 0);
+      return new Response(null, {
+        status: 302,
+        headers: { Location: `/api/public/loop?n=${n + 1}` },
+      });
+    }) as typeof fetch,
+  });
+  await assert.rejects(() => loopClient.get("loop"), /Too many redirects/);
+
+  // Defense in depth: custom fetchImpl that ignores redirect:"manual" and returns another origin's response
+  const leakyFetchClient = new IpasenClient({
+    store,
+    baseUrl: "https://seneca.example/api/public/",
+    fetchImpl: (async () => {
+      const res = new Response(JSON.stringify({ success: true, data: {} }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", "token-renew": "evil-renewed" },
+      });
+      Object.defineProperty(res, "url", { value: "https://evil.example/api/public/generales/home" });
+      return res;
+    }) as typeof fetch,
+  });
+  await assert.rejects(() => leakyFetchClient.get("generales/home"), /redirect to another host/i);
+  assert.equal(getState().accessToken, "orig-token");
 });

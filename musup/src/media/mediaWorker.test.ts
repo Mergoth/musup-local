@@ -7,6 +7,7 @@ import path from "path";
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "musup-test-"));
 const { initDatabase, updateSettings } = await import("../db/database.js");
 const store = await import("./mediaStore.js");
+const { applyMediaText } = await import("./mediaText.js");
 const { processMediaItem, ensureMediaProcessed } = await import("./mediaWorker.js");
 
 before(async () => {
@@ -340,4 +341,76 @@ test("PDF with neither text layer nor embedded image keeps name only, and docx i
   assert.equal(docxItem?.status, "done");
   assert.equal(docxItem?.resultText, null);
   assert.equal(fs.existsSync(docxPath), false);
+});
+
+test("mediaWorker keeps downloaded image and textless PDF attachments sendable across vision off, vision error, and PDF extraction error", async () => {
+  const msg = {
+    source: "ipasen" as const,
+    kind: "message" as const,
+    messageId: "ipasen:msg:30",
+    chatJid: "ipasen:enrollment:1001",
+    chatLabel: "Ana · CEIP Test (iPasen)",
+    fromMe: false,
+    timestamp: 1,
+    messageDateUtc: "",
+    messageType: "message",
+    text: "Adjuntos\n📎 img_off.jpg, img_err.jpg, empty.pdf, bad.pdf",
+  };
+
+  const mkAtt = (id: string, kind: "picture" | "document", mimeType: string, fileName: string, content: Buffer | string) => {
+    const filePath = path.join(store.mediaDir(), fileName);
+    fs.writeFileSync(filePath, content);
+    store.upsertMediaItem({
+      messageId: id,
+      parentMessageId: msg.messageId,
+      chatJid: msg.chatJid,
+      kind,
+      status: "pending",
+      mimeType,
+      fileName,
+      filePath,
+    });
+  };
+
+  mkAtt("ipasen:msg:30#att:0", "picture", "image/jpeg", "img_off.jpg", "jpg");
+  mkAtt("ipasen:msg:30#att:1", "picture", "image/jpeg", "img_err.jpg", "jpg");
+  mkAtt("ipasen:msg:30#att:2", "document", "application/pdf", "empty.pdf", makeEmptyPdf());
+  mkAtt("ipasen:msg:30#att:3", "document", "application/pdf", "bad.pdf", "not-a-pdf");
+
+  // 1) Vision off -> img_off becomes not_configured, still sendable
+  updateSettings({ visionApiUrl: "", visionModel: "", visionApiKey: "" });
+  await processMediaItem("ipasen:msg:30#att:0", unused);
+
+  // 2) Vision error -> img_err becomes failed, still sendable
+  updateSettings({ visionApiUrl: "http://v", visionModel: "m", visionApiKey: "k" });
+  await processMediaItem("ipasen:msg:30#att:1", {
+    ...unused,
+    describeImage: async () => {
+      throw new Error("vision unavailable");
+    },
+  });
+
+  // 3) PDF with no text and no embedded image -> done with null resultText, still sendable as document
+  await processMediaItem("ipasen:msg:30#att:2", unused);
+
+  // 4) PDF where extraction fails -> failed, still sendable as document
+  await processMediaItem("ipasen:msg:30#att:3", {
+    ...unused,
+    extractPdfText: async () => {
+      throw new Error("corrupt pdf");
+    },
+  });
+
+  const media = store.getMediaItemsByParent(msg.messageId);
+  const [enriched] = applyMediaText([msg], new Map([[msg.messageId, media]]));
+  assert.equal(enriched?.text, msg.text);
+  assert.deepEqual(
+    enriched?.sendableAttachments?.map((a) => ({ id: a.mediaId, kind: a.kind })),
+    [
+      { id: "ipasen:msg:30#att:0", kind: "picture" },
+      { id: "ipasen:msg:30#att:1", kind: "picture" },
+      { id: "ipasen:msg:30#att:2", kind: "document" },
+      { id: "ipasen:msg:30#att:3", kind: "document" },
+    ],
+  );
 });

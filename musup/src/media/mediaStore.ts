@@ -4,7 +4,7 @@ import type { SqlValue } from "sql.js";
 import { config } from "../config.js";
 import { appLogger } from "../appLogger.js";
 import { allRows, firstRow, getDb, saveDb } from "../db/database.js";
-import type { MediaItem, MediaKind, MediaStatus } from "./mediaTypes.js";
+import { isStuckDownload, type MediaItem, type MediaKind, type MediaStatus } from "./mediaTypes.js";
 
 export type MediaItemInput = {
   messageId: string;
@@ -15,6 +15,7 @@ export type MediaItemInput = {
   mimeType: string;
   fileName?: string | null;
   filePath?: string | null;
+  attempts?: number;
 };
 
 type MediaItemPatch = Partial<
@@ -75,7 +76,7 @@ export function upsertMediaItem(input: MediaItemInput): boolean {
   getDb().run(
     `insert or ignore into media_items
        (message_id, parent_message_id, chat_jid, kind, status, mime_type, file_name, file_path, attempts, created_at, updated_at)
-     values (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       input.messageId,
       input.parentMessageId ?? null,
@@ -85,6 +86,7 @@ export function upsertMediaItem(input: MediaItemInput): boolean {
       input.mimeType,
       input.fileName ?? null,
       input.filePath ?? null,
+      input.attempts ?? 0,
       now,
       now,
     ],
@@ -159,17 +161,55 @@ export function deleteMediaFile(messageId: string): void {
   updateMediaItem(messageId, { filePath: null });
 }
 
+const pinnedMediaOwners = new Map<string, number>();
+
+export function pinMediaOwners(ownerIds: Iterable<string>): () => void {
+  const pinned = [...new Set(ownerIds)];
+  for (const id of pinned) {
+    pinnedMediaOwners.set(id, (pinnedMediaOwners.get(id) ?? 0) + 1);
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    for (const id of pinned) {
+      const next = (pinnedMediaOwners.get(id) ?? 0) - 1;
+      if (next <= 0) pinnedMediaOwners.delete(id);
+      else pinnedMediaOwners.set(id, next);
+    }
+  };
+}
+
 // Drops records (and files) whose message is no longer retained.
 export function purgeMediaItems(keepMessageIds: Set<string>): number {
-  const stale = allRows("select message_id, parent_message_id, file_path from media_items").filter(
-    (row) => {
+  const now = new Date();
+  const rows = allRows(
+    "select message_id, parent_message_id, file_path, status, updated_at from media_items",
+  );
+  // Keep in-flight downloads (and sibling attachments of the same message) until they settle.
+  const activeDownloadingOwners = new Set<string>();
+  for (const row of rows) {
+    const status = String(row.status) as MediaStatus;
+    const updatedAt = String(row.updated_at || "");
+    if (status === "downloading" && !isStuckDownload({ status, updatedAt }, now)) {
       const ownerId =
         row.parent_message_id === null || row.parent_message_id === undefined
           ? String(row.message_id)
           : String(row.parent_message_id);
-      return !keepMessageIds.has(ownerId);
-    },
-  );
+      activeDownloadingOwners.add(ownerId);
+    }
+  }
+  const stale = rows.filter((row) => {
+    const ownerId =
+      row.parent_message_id === null || row.parent_message_id === undefined
+        ? String(row.message_id)
+        : String(row.parent_message_id);
+    return (
+      !keepMessageIds.has(ownerId) &&
+      !activeDownloadingOwners.has(ownerId) &&
+      !pinnedMediaOwners.has(ownerId)
+    );
+  });
   if (stale.length === 0) return 0;
 
   for (const row of stale) {

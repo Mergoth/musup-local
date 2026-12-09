@@ -219,6 +219,10 @@ export function getLatestMessageForChat(chatJid: string): WhatsappMessage | unde
   return latest;
 }
 
+export function isMessageProcessed(messageId: string): boolean {
+  return getProcessedIds().has(messageId);
+}
+
 export function markProcessed(ids: Iterable<string>): void {
   const processed = getProcessedIds();
   let added = 0;

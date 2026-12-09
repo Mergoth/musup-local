@@ -19,7 +19,9 @@ import {
   type IpasenActivityGrade,
   type IpasenTermGradePeriod,
 } from "./client.js";
-import { ingestAttachment } from "../../media/mediaIngest.js";
+import { isMessageProcessed } from "../../digest/messageStore.js";
+import { canRetryAttachmentDownload, ingestAttachment } from "../../media/mediaIngest.js";
+import { getMediaItemsByParent, pinMediaOwners } from "../../media/mediaStore.js";
 import {
   AttachmentTooLargeError,
   MAX_PICTURE_BYTES,
@@ -208,12 +210,12 @@ export async function connectIpasenAccount(
 
 async function downloadMessageAttachments(
   client: IpasenClient,
-  item: SourceItem,
-  onMediaReady?: (mediaId: string) => void,
-): Promise<void> {
+  item: Pick<SourceItem, "id" | "threadId" | "attachments">,
+): Promise<string[]> {
   const attachments = item.attachments;
-  if (!attachments || attachments.length === 0) return;
+  if (!attachments || attachments.length === 0) return [];
 
+  const readyMediaIds: string[] = [];
   for (let i = 0; i < attachments.length; i += 1) {
     const attachment = attachments[i]!;
     if (!attachment.url) continue;
@@ -237,8 +239,9 @@ async function downloadMessageAttachments(
       },
       { maxBytes: MAX_PICTURE_BYTES },
     );
-    if (ready && onMediaReady) onMediaReady(mediaId);
+    if (ready) readyMediaIds.push(mediaId);
   }
+  return readyMediaIds;
 }
 
 export async function collectIpasenAccount(
@@ -271,6 +274,7 @@ export async function collectIpasenAccount(
   const nextTs = () => baseTs + Math.floor(seq++ / 1000);
 
   const items: SourceItem[] = [];
+  const retryAttachmentItems: Array<Pick<SourceItem, "id" | "threadId" | "attachments">> = [];
   const pendingSeen: Array<{ itemId: string; payload?: string }> = [];
   const pendingSeenKeys = new Set<string>();
   const pendingPayloads = new Map<string, string>();
@@ -404,7 +408,31 @@ export async function collectIpasenAccount(
       if (matching.length === 0) continue;
 
       const seenKey = `msg:${msg.id}`;
-      if (isSeen(seenKey)) continue;
+      const messageId = `ipasen:${seenKey}`;
+      if (isSeen(seenKey)) {
+        if (!isMessageProcessed(messageId)) {
+          const existingMedia = getMediaItemsByParent(messageId);
+          if (existingMedia.some((m) => canRetryAttachmentDownload(m))) {
+            try {
+              const full = await client.readMessage(msg.id, enrollmentNames);
+              if (full.attachments.length > 0) {
+                retryAttachmentItems.push({
+                  id: messageId,
+                  threadId: existingMedia[0]!.chatJid,
+                  attachments: full.attachments,
+                });
+              }
+            } catch (attErr) {
+              appLogger.warn("iPasen attachment retry lookup failed", {
+                accountId: account.id,
+                messageId,
+                error: formatErrorForEvent(account.id, attErr),
+              });
+            }
+          }
+        }
+        continue;
+      }
 
       let fullText = msg.text;
       let attachments: { name: string; url?: string }[] = [];
@@ -759,15 +787,34 @@ export async function collectIpasenAccount(
       queueSeen(accountBaselineKey);
     }
 
-    // Emit and persist items first; only mark seen keys once storage has succeeded.
-    if (options.emit && items.length > 0) {
-      options.emit(items);
-    }
-    markManySourceSeen(SOURCE_ID, pendingSeen);
+    // Download new message attachments before emitting so a digest running in between
+    // cannot send a message before its attachments are settled.
+    const messageItemsWithAttachments = items.filter(
+      (item) => item.kind === "message" && item.attachments && item.attachments.length > 0,
+    );
+    const readyMediaIds: string[] = [];
+    const releasePinnedOwners = pinMediaOwners(messageItemsWithAttachments.map((item) => item.id));
+    try {
+      for (const item of messageItemsWithAttachments) {
+        readyMediaIds.push(...(await downloadMessageAttachments(client, item)));
+      }
 
-    for (const item of items) {
-      if (item.kind !== "message" || !item.attachments || item.attachments.length === 0) continue;
-      await downloadMessageAttachments(client, item, options.onMediaReady);
+      // Emit and persist items first; only mark seen keys once storage has succeeded.
+      if (options.emit && items.length > 0) {
+        options.emit(items);
+      }
+      markManySourceSeen(SOURCE_ID, pendingSeen);
+    } finally {
+      releasePinnedOwners();
+    }
+
+    // Retry failed or stuck attachments for already-seen, not-yet-digested messages.
+    for (const retryItem of retryAttachmentItems) {
+      readyMediaIds.push(...(await downloadMessageAttachments(client, retryItem)));
+    }
+
+    if (options.onMediaReady) {
+      for (const mediaId of readyMediaIds) options.onMediaReady(mediaId);
     }
 
     updateIpasenAccountState(account.id, {

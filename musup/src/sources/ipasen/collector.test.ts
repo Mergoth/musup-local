@@ -14,9 +14,9 @@ const { collectPolledSources, registerSources, resetSourceAlertStateForTests } =
   "../registry.js"
 );
 const { runDigest } = await import("../../digest/digestService.js");
-const { markExistingMessagesUnprocessed } = await import("../../digest/messageStore.js");
+const { loadMessages, markExistingMessagesUnprocessed } = await import("../../digest/messageStore.js");
 const { IpasenClient, IPASEN_USER_AGENT } = await import("./client.js");
-const { getMediaItemsByParent } = await import("../../media/mediaStore.js");
+const { getMediaItem, getMediaItemsByParent } = await import("../../media/mediaStore.js");
 const {
   FAKE_ANA_CONSERVATORIO,
   FAKE_ANA_SCHOOL,
@@ -1102,6 +1102,7 @@ test("digest with PDF text layer and vision off includes PDF excerpt in prompt a
   ];
 
   const prompts: string[] = [];
+  const sentPhotos: Array<{ caption: string; bytes: Buffer }> = [];
   const sentDocs: Array<{ fileName: string; mimeType: string; caption: string; bytes: Buffer }> = [];
   const result = await runDigest({
     summarize: async (prompt) => {
@@ -1115,7 +1116,7 @@ test("digest with PDF text layer and vision off includes PDF excerpt in prompt a
             chatName: "Ana · CEIP Test (iPasen)",
             actionItems: [{ requestedBy: "Tutora", audience: "", action: "Sign museum permission (12 EUR)" }],
             notes: [],
-            pictures: [],
+            pictures: [{ messageId: "ipasen:msg:560#att:0", caption: "Museum poster" }],
             documents: [{ messageId: "ipasen:msg:560#att:1", caption: "Museum permission form" }],
           },
         ],
@@ -1125,7 +1126,9 @@ test("digest with PDF text layer and vision off includes PDF excerpt in prompt a
       {
         name: "test-target",
         sendText: async () => {},
-        sendPhoto: async () => {},
+        sendPhoto: async (bytes, caption) => {
+          sentPhotos.push({ bytes, caption });
+        },
         sendDocument: async (bytes, fileName, mimeType, caption) => {
           sentDocs.push({ bytes, fileName, mimeType, caption });
         },
@@ -1137,12 +1140,262 @@ test("digest with PDF text layer and vision off includes PDF excerpt in prompt a
   assert.equal(prompts.length, 1);
   assert.match(prompts[0]!, /📎 cartel\.jpg, autorizacion\.pdf/);
   assert.match(prompts[0]!, /\[pdf: autorizacion\.pdf\] Autorizacion museo viernes 12 EUR/);
+  assert.doesNotMatch(prompts[0]!, /\[picture: cartel\.jpg\]/);
   assert.match(prompts[0]!, /ipasen:msg:560#att:1/);
-  assert.doesNotMatch(prompts[0]!, /ipasen:msg:560#att:0/);
+  assert.match(prompts[0]!, /ipasen:msg:560#att:0/);
+
+  assert.equal(sentPhotos.length, 1);
+  assert.equal(sentPhotos[0]!.caption, "Museum poster");
+  assert.deepEqual(sentPhotos[0]!.bytes, jpgBytes);
 
   assert.equal(sentDocs.length, 1);
   assert.equal(sentDocs[0]!.fileName, "autorizacion.pdf");
   assert.equal(sentDocs[0]!.mimeType, "application/pdf");
   assert.equal(sentDocs[0]!.caption, "Museum permission form");
   assert.deepEqual(sentDocs[0]!.bytes, pdfBytes);
+});
+
+test("message with a slow attachment is not emitted or stored until its attachment is settled", async () => {
+  await setupFreshAccount();
+  const todayStr = formatSpanishDate(fakeApi.today);
+  const jpgBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const baseDownload = "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men";
+
+  fakeApi.attachmentsByCode["5701"] = { data: jpgBytes, mimeType: "image/jpeg", fileName: "slow-flyer.jpg" };
+  fakeApi.messagesPages[1]!.push({
+    id: 570,
+    id_message: 5700,
+    enrollment: Number(FAKE_ANA_SCHOOL),
+    isread: false,
+    sender: "Dirección",
+    subject: "Slow attachment",
+    body_message: "<p>Adjuntamos cartel lento.</p>",
+    date: `${todayStr} 12:00`,
+    has_adj: true,
+  });
+  fakeApi.conversationsById[570] = [
+    {
+      id: 570,
+      subject: "Slow attachment",
+      body_message: "<p>Adjuntamos cartel lento.</p>",
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      date: `${todayStr} 12:00`,
+      hasAttachment: true,
+      attachments: [
+        { id: 5701, attachmentName: "slow-flyer.jpg", url: `${baseDownload}?code=5701`, type: "jpg" },
+      ],
+    },
+  ];
+
+  // Gate the attachment download so we can inspect state while it is pending.
+  let releaseDownload!: () => void;
+  let downloadStarted!: () => void;
+  const downloadStartedPromise = new Promise<void>((resolve) => {
+    downloadStarted = resolve;
+  });
+  const downloadGate = new Promise<void>((resolve) => {
+    releaseDownload = resolve;
+  });
+  const baseFetch = fakeApi.createFetch();
+  const gatedFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("code=5701")) {
+      downloadStarted();
+      await downloadGate;
+    }
+    return baseFetch(input, init);
+  };
+
+  const originalFactory = (id: string) =>
+    new IpasenClient({
+      store: createFileSessionStore(id),
+      fetchImpl: fakeApisByAccount.get(id)!.createFetch(),
+    });
+  setIpasenClientFactory(
+    (id) =>
+      new IpasenClient({
+        store: createFileSessionStore(id),
+        fetchImpl: id === accountId ? gatedFetch : fakeApisByAccount.get(id)!.createFetch(),
+      }),
+  );
+
+  try {
+    const account = getIpasenAccount(accountId)!;
+    let emittedStatusOfAttachment: string | undefined;
+    const emittedIds: string[] = [];
+
+    const { emitSourceItems } = await import("../registry.js");
+    const collectPromise = collectIpasenAccount(account, {
+      now: fakeApi.today,
+      emit: (items) => {
+        for (const item of items) emittedIds.push(item.id);
+        emittedStatusOfAttachment = getMediaItem("ipasen:msg:570#att:0")?.status;
+        emitSourceItems(items);
+      },
+    });
+
+    await downloadStartedPromise;
+    await new Promise((r) => setImmediate(r));
+
+    // Attachment is still downloading -> message MUST NOT be emitted or stored yet!
+    assert.equal(getMediaItem("ipasen:msg:570#att:0")?.status, "downloading");
+    assert.equal(emittedIds.includes("ipasen:msg:570"), false);
+    const storedMidDownload = loadMessages(0, Number.MAX_SAFE_INTEGER);
+    assert.equal(
+      storedMidDownload.some((m) => m.messageId === "ipasen:msg:570"),
+      false,
+    );
+
+    // Even a concurrent digest running in between cannot send the message or purge the downloading row.
+    const midDigest = await runDigest({
+      skipCollect: true,
+      summarize: async () =>
+        JSON.stringify({ askedText: "asks", emptySummaryText: "Nothing new", chats: [] }),
+      targets: [{ name: "t", sendText: async () => {}, sendPhoto: async () => {} }],
+    });
+    assert.equal(midDigest.status, "no_messages");
+    assert.equal(getMediaItem("ipasen:msg:570#att:0")?.status, "downloading");
+
+    // Release the download -> attachment settles to pending BEFORE emit runs.
+    releaseDownload();
+    await collectPromise;
+
+    assert.equal(emittedStatusOfAttachment, "pending");
+    assert.equal(emittedIds.includes("ipasen:msg:570"), true);
+    const storedAfter = loadMessages(0, Number.MAX_SAFE_INTEGER);
+    assert.equal(
+      storedAfter.some((m) => m.messageId === "ipasen:msg:570"),
+      true,
+    );
+    const settledMedia = getMediaItem("ipasen:msg:570#att:0");
+    assert.equal(settledMedia?.status, "pending");
+    assert.ok(settledMedia?.filePath && fs.existsSync(settledMedia.filePath));
+  } finally {
+    setIpasenClientFactory(originalFactory);
+  }
+});
+
+test("failed attachment download does not block the message and is retried on the next collect up to the limit", async () => {
+  await setupFreshAccount();
+  const todayStr = formatSpanishDate(fakeApi.today);
+  const pdfBytes = buildMinimalTextPdf("Circular recuperada");
+  const baseDownload = "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men";
+
+  fakeApi.attachmentsByCode["5801"] = { data: pdfBytes, mimeType: "application/pdf", fileName: "retry.pdf" };
+  fakeApi.messagesPages[1]!.push({
+    id: 580,
+    id_message: 5800,
+    enrollment: Number(FAKE_ANA_SCHOOL),
+    isread: false,
+    sender: "Secretaría",
+    subject: "Circular con reintento",
+    body_message: "<p>Adjuntamos circular.</p>",
+    date: `${todayStr} 12:00`,
+    has_adj: true,
+  });
+  fakeApi.conversationsById[580] = [
+    {
+      id: 580,
+      subject: "Circular con reintento",
+      body_message: "<p>Adjuntamos circular.</p>",
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      date: `${todayStr} 12:00`,
+      hasAttachment: true,
+      attachments: [
+        { id: 5801, attachmentName: "retry.pdf", url: `${baseDownload}?code=5801`, type: "pdf" },
+      ],
+    },
+  ];
+
+  // Collect #1: attachment download fails with 500
+  fakeApi.failEndpoints["mensajeria/descarga-adj-men"] = 500;
+  const account = getIpasenAccount(accountId)!;
+  const { emitSourceItems } = await import("../registry.js");
+  const firstItems = await collectIpasenAccount(account, {
+    now: fakeApi.today,
+    emit: (items) => {
+      emitSourceItems(items);
+    },
+  });
+
+  // Message is STILL emitted (with attachment name) so it is not blocked from digest
+  const emittedMsg = firstItems.find((i) => i.id === "ipasen:msg:580");
+  assert.ok(emittedMsg);
+  assert.match(emittedMsg.text, /📎 retry\.pdf/);
+  assert.equal(getMediaItem("ipasen:msg:580#att:0")?.status, "unavailable");
+  assert.equal(getMediaItem("ipasen:msg:580#att:0")?.attempts, 1);
+
+  // Collect #2 (before digest): server recovers -> attachment is retried and succeeds!
+  delete fakeApi.failEndpoints["mensajeria/descarga-adj-men"];
+  const readyOnRetry: string[] = [];
+  const secondItems = await collectIpasenAccount(account, {
+    now: fakeApi.today,
+    emit: (items) => {
+      emitSourceItems(items);
+    },
+    onMediaReady: (mediaId) => readyOnRetry.push(mediaId),
+  });
+
+  // Message is not re-emitted, while its media row is now downloaded and ready
+  assert.equal(secondItems.some((i) => i.id === "ipasen:msg:580"), false);
+  assert.deepEqual(readyOnRetry, ["ipasen:msg:580#att:0"]);
+  const recovered = getMediaItem("ipasen:msg:580#att:0");
+  assert.equal(recovered?.status, "pending");
+  assert.ok(recovered?.filePath && fs.existsSync(recovered.filePath));
+  assert.deepEqual(fs.readFileSync(recovered.filePath!), pdfBytes);
+
+  // Also verify permanent failure stops retrying after 3 attempts and still allows the message into the digest
+  fakeApi.messagesPages[1]!.push({
+    id: 581,
+    id_message: 5810,
+    enrollment: Number(FAKE_ANA_SCHOOL),
+    isread: false,
+    sender: "Secretaría",
+    subject: "Circular rota",
+    body_message: "<p>Adjunto que falla siempre.</p>",
+    date: `${todayStr} 12:05`,
+    has_adj: true,
+  });
+  fakeApi.conversationsById[581] = [
+    {
+      id: 581,
+      subject: "Circular rota",
+      body_message: "<p>Adjunto que falla siempre.</p>",
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      date: `${todayStr} 12:05`,
+      hasAttachment: true,
+      attachments: [
+        { id: 5802, attachmentName: "broken.pdf", url: `${baseDownload}?code=5802`, type: "pdf" },
+      ],
+    },
+  ];
+  fakeApi.failEndpoints["mensajeria/descarga-adj-men"] = 500;
+
+  for (let i = 0; i < 4; i += 1) {
+    await collectIpasenAccount(account, {
+      now: fakeApi.today,
+      emit: (items) => {
+        emitSourceItems(items);
+      },
+    });
+  }
+  const downloadCallsFor5802 = fakeApi.calls.filter(
+    (c) => c.path === "mensajeria/descarga-adj-men" && c.params.code === "5802",
+  );
+  assert.equal(downloadCallsFor5802.length, 3);
+  assert.equal(getMediaItem("ipasen:msg:581#att:0")?.status, "unavailable");
+  assert.equal(getMediaItem("ipasen:msg:581#att:0")?.attempts, 3);
+
+  // Message 581 still reaches the digest with its attachment name in text
+  const prompts: string[] = [];
+  await runDigest({
+    skipCollect: true,
+    summarize: async (prompt) => {
+      prompts.push(prompt);
+      return JSON.stringify({ askedText: "asks", emptySummaryText: "None", chats: [] });
+    },
+    targets: [{ name: "t", sendText: async () => {}, sendPhoto: async () => {} }],
+  });
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0]!, /📎 broken\.pdf/);
 });

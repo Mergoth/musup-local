@@ -114,7 +114,13 @@ function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
   });
 }
 
-function cleanSettingsPatch(input: unknown): Partial<AppSettings> {
+const MODEL_URL_KEY_PAIRS = [
+  ["llmApiUrl", "llmApiKey"],
+  ["visionApiUrl", "visionApiKey"],
+  ["transcriptionApiUrl", "transcriptionApiKey"],
+] as const;
+
+function cleanSettingsPatch(input: unknown, current: AppSettings = getSettings()): Partial<AppSettings> {
   if (!input || typeof input !== "object") return {};
   const raw = input as Record<string, unknown>;
   const patch: Partial<AppSettings> = {};
@@ -150,6 +156,13 @@ function cleanSettingsPatch(input: unknown): Partial<AppSettings> {
     const value = raw[key];
     if (value === null) patch[key] = "";
     else if (typeof value === "string" && value) patch[key] = value;
+  }
+  // Changing a target's API URL without a new key clears its stored key so it is never sent to a new endpoint.
+  for (const [urlKey, keyName] of MODEL_URL_KEY_PAIRS) {
+    const nextUrl = patch[urlKey];
+    if (nextUrl !== undefined && nextUrl.trim() !== current[urlKey].trim() && !patch[keyName]) {
+      patch[keyName] = "";
+    }
   }
   if (Array.isArray(raw.telegramChatIds)) {
     patch.telegramChatIds = raw.telegramChatIds.filter(
@@ -462,7 +475,7 @@ export function createServer(): http.Server {
 
     if (req.method === "PUT" && url.pathname === "/api/settings") {
       try {
-        const patch = cleanSettingsPatch(await readJsonBody(req));
+        const patch = cleanSettingsPatch(await readJsonBody(req), getSettings());
         updateSettings(patch);
         if ("digestCron" in patch || "digestTimes" in patch || "digestTimezone" in patch) {
           refreshDigestScheduler("settings.saved");
