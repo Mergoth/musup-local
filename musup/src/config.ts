@@ -26,6 +26,10 @@ export const config = {
   llmApiUrl: "http://localhost:11434/v1/chat/completions",
   llmModel: "llama3.2",
   llmApiKey: "",
+  llmMaxTokens: 16000,
+  llmReasoningEffort: "",
+  visionMaxTokens: 4096,
+  transcriptionMaxTokens: 4096,
 
   telegramBotToken: "",
   telegramChatIds: [] as string[],

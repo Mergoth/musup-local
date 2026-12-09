@@ -26,6 +26,7 @@
  */
 
 import { ProxyAgent, fetch as undiciFetch } from "undici";
+import { decodeHtmlEntities } from "../../textClean.js";
 
 export const IPASEN_DEFAULT_BASE_URL = "https://seneca.juntadeandalucia.es/api/public/";
 export const IPASEN_APP_VERSION = "12.10.1";
@@ -350,16 +351,7 @@ export function stripHtmlToText(markup: string | undefined | null): string {
   if (!markup) return "";
   const withBreaks = markup.replace(/<br\s*\/?>|<\/p>/gi, "\n");
   const stripped = withBreaks.replace(/<[^>]+>/g, "");
-  const decoded = stripped
-    .replaceAll("&nbsp;", " ")
-    .replaceAll("&amp;", "&")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#39;", "'")
-    .replaceAll("&#039;", "'")
-    .replace(/&#(\d+);/g, (_m, code) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => String.fromCodePoint(parseInt(hex, 16)));
+  const decoded = decodeHtmlEntities(stripped);
   return decoded
     .replace(/[ \t\u00a0]+/g, " ")
     .replace(/\n\s*\n+/g, "\n\n")

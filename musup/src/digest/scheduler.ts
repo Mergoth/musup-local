@@ -27,6 +27,24 @@ type ZonedParts = {
 
 let timer: NodeJS.Timeout | undefined;
 let schedulerStarted = false;
+let retryAttempt = 0;
+
+export const DEFAULT_RETRY_DELAYS_MS = [5 * 60_000, 15 * 60_000, 30 * 60_000];
+const MIN_GAP_BEFORE_NEXT_DIGEST_MS = 60_000;
+
+export function computeRetryDelayMs(
+  attempt: number,
+  nextRegularRun: Date,
+  now: Date,
+  retryDelaysMs: readonly number[] = DEFAULT_RETRY_DELAYS_MS,
+): number | null {
+  if (attempt < 0 || attempt >= retryDelaysMs.length) return null;
+  const delay = retryDelaysMs[attempt]!;
+  if (now.getTime() + delay >= nextRegularRun.getTime() - MIN_GAP_BEFORE_NEXT_DIGEST_MS) {
+    return null;
+  }
+  return delay;
+}
 
 function parseCronField(field: string, min: number, max: number): number[] {
   const values = new Set<number>();
@@ -213,8 +231,7 @@ function formatDailyTimes(times: DailyTime[]): string[] {
   );
 }
 
-function scheduleNext(): void {
-  const now = new Date();
+function computeNextRegularRun(now: Date): { next: Date; times: string[]; timeZone: string } {
   const settings = getSettings();
   const dailyTimes = parseDailyTimes(settings.digestTimes);
   const timeZone = settings.digestTimezone || config.digestTimezone;
@@ -235,8 +252,85 @@ function scheduleNext(): void {
     next = nextRunDate(now, schedule);
   }
 
+  return { next, times: formatDailyTimes(dailyTimes), timeZone };
+}
+
+async function executeScheduledRun(isRetry: boolean): Promise<void> {
+  let caughtError: Error | undefined;
+  let needsRetry = false;
+
+  try {
+    appLogger.info(isRetry ? "Scheduled digest retry triggered" : "Scheduled digest triggered", {
+      ...(isRetry ? { retryAttempt } : {}),
+    });
+    recordEvent(
+      "info",
+      isRetry ? "digest.retry_triggered" : "digest.triggered",
+      isRetry ? "Scheduled digest retry triggered" : "Scheduled digest triggered",
+      {
+        at: new Date().toISOString(),
+        ...(isRetry ? { attempt: retryAttempt } : {}),
+      },
+    );
+    const result = await runDigest();
+    if ((result.failedChatCount ?? 0) > 0) {
+      needsRetry = true;
+    }
+  } catch (err) {
+    caughtError = err instanceof Error ? err : new Error(String(err));
+    needsRetry = true;
+    appLogger.error("Scheduled digest failed", err);
+    recordEvent("error", "digest.failed", "Scheduled digest failed", {
+      message: caughtError.message,
+      ...(isRetry ? { attempt: retryAttempt } : {}),
+    });
+  }
+
+  if (needsRetry) {
+    const now = new Date();
+    const { next: nextRegular } = computeNextRegularRun(now);
+    const retryDelay = computeRetryDelayMs(retryAttempt, nextRegular, now);
+    if (retryDelay !== null) {
+      retryAttempt += 1;
+      const retryAt = new Date(now.getTime() + retryDelay);
+      setDigestNextScheduledAt(retryAt.toISOString());
+      appLogger.warn("Scheduling digest delivery retry", {
+        attempt: retryAttempt,
+        at: retryAt.toISOString(),
+        delayMs: retryDelay,
+      });
+      recordEvent("warn", "digest.retry_scheduled", "Digest retry scheduled after failure", {
+        attempt: retryAttempt,
+        at: retryAt.toISOString(),
+        delayMs: retryDelay,
+      });
+      timer = setTimeout(() => {
+        void executeScheduledRun(true);
+      }, retryDelay);
+      return;
+    }
+
+    retryAttempt = 0;
+    if (caughtError) {
+      try {
+        await sendTelegramMessage(
+          `⚠️ musup digest error: ${caughtError.name}: ${caughtError.message}`,
+        );
+      } catch (telegramErr) {
+        appLogger.error("Failed to send error notification to Telegram", telegramErr);
+      }
+    }
+  } else {
+    retryAttempt = 0;
+  }
+
+  scheduleNext();
+}
+
+function scheduleNext(): void {
+  const now = new Date();
+  const { next, times, timeZone } = computeNextRegularRun(now);
   const delay = next.getTime() - now.getTime();
-  const times = formatDailyTimes(dailyTimes);
   const scheduledAt = next.toISOString();
   setDigestNextScheduledAt(scheduledAt);
 
@@ -247,35 +341,15 @@ function scheduleNext(): void {
     at: scheduledAt,
   });
 
-  timer = setTimeout(async () => {
-    try {
-      appLogger.info("Scheduled digest triggered");
-      recordEvent("info", "digest.triggered", "Scheduled digest triggered", {
-        at: new Date().toISOString(),
-      });
-      await runDigest();
-    } catch (err) {
-      const error = err instanceof Error ? err : new Error(String(err));
-      appLogger.error("Scheduled digest failed", err);
-      recordEvent("error", "digest.failed", "Scheduled digest failed", {
-        message: error.message,
-      });
-      try {
-        await sendTelegramMessage(
-          `⚠️ musup digest error: ${error.name}: ${error.message}`
-        );
-      } catch (telegramErr) {
-        appLogger.error("Failed to send error notification to Telegram", telegramErr);
-      }
-    } finally {
-      scheduleNext();
-    }
+  timer = setTimeout(() => {
+    void executeScheduledRun(false);
   }, delay);
 }
 
 export function refreshDigestScheduler(reason = "settings.updated"): void {
   if (!schedulerStarted) return;
   if (timer) clearTimeout(timer);
+  retryAttempt = 0;
   recordEvent("info", "digest.schedule_refreshed", "Digest schedule refreshed", { reason });
   scheduleNext();
 }

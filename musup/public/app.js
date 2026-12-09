@@ -209,7 +209,9 @@ function renderSettings() {
     state.settings.summarizationEnabled,
   );
   $("#summary-language").value = state.settings.summaryLanguage || "Russian";
-  $("#owner-profile").value = state.settings.ownerProfile || "";
+  if (!$("#save-digest-button").classList.contains("dirty")) {
+    $("#owner-profile").value = state.settings.ownerProfile || "";
+  }
   $("#whatsapp-delivery-enabled").checked = Boolean(
     state.settings.whatsappDeliveryEnabled,
   );
@@ -274,22 +276,42 @@ function renderWhatsappDeliveryTargets() {
 }
 
 const modelSettingKeys = {
-  digest: { url: "llmApiUrl", model: "llmModel", key: "llmApiKey" },
-  vision: { url: "visionApiUrl", model: "visionModel", key: "visionApiKey" },
+  digest: {
+    url: "llmApiUrl",
+    model: "llmModel",
+    key: "llmApiKey",
+    maxTokens: "llmMaxTokens",
+    reasoningEffort: "llmReasoningEffort",
+  },
+  vision: {
+    url: "visionApiUrl",
+    model: "visionModel",
+    key: "visionApiKey",
+    maxTokens: "visionMaxTokens",
+    reasoningEffort: "visionReasoningEffort",
+  },
   transcription: {
     url: "transcriptionApiUrl",
     model: "transcriptionModel",
     key: "transcriptionApiKey",
+    maxTokens: "transcriptionMaxTokens",
+    reasoningEffort: "transcriptionReasoningEffort",
   },
 };
 const modelTabLabels = { digest: "Digest", vision: "Vision", transcription: "Transcription" };
 const modelTabHints = {
-  digest: "Writes the summary.",
+  digest: "Writes the summary. Use ~16000 max tokens and Low reasoning for Gemini 3.5 Flash.",
   vision: "Describes pictures. Leave empty to skip pictures.",
   transcription:
     "Transcribes voice notes. Use a chat endpoint, or a URL ending in /audio/transcriptions for Whisper-style APIs. Leave empty to skip voice notes.",
 };
-const modelFieldInputs = { url: "#llm-api-url", model: "#llm-model", key: "#llm-api-key" };
+const modelFieldInputs = {
+  url: "#llm-api-url",
+  model: "#llm-model",
+  key: "#llm-api-key",
+  maxTokens: "#llm-max-tokens",
+  reasoningEffort: "#llm-reasoning-effort",
+};
 state.modelTab = "digest";
 state.modelDraft = null;
 
@@ -305,6 +327,8 @@ function loadModelDraft(settings) {
       url: settings[keys.url] || "",
       model: settings[keys.model] || "",
       key: "",
+      maxTokens: settings[keys.maxTokens] ? String(settings[keys.maxTokens]) : "",
+      reasoningEffort: settings[keys.reasoningEffort] || "",
     };
   }
   return draft;
@@ -315,13 +339,21 @@ function readModelFields() {
     url: $(modelFieldInputs.url).value.trim(),
     model: $(modelFieldInputs.model).value.trim(),
     key: $(modelFieldInputs.key).value,
+    maxTokens: $(modelFieldInputs.maxTokens).value.trim(),
+    reasoningEffort: $(modelFieldInputs.reasoningEffort).value,
   };
 }
 
 function showModelFields(target) {
-  const values = state.modelDraft?.[target] || { url: "", model: "", key: "" };
+  const values = state.modelDraft?.[target] || {
+    url: "",
+    model: "",
+    key: "",
+    maxTokens: "",
+    reasoningEffort: "",
+  };
   for (const [field, selector] of Object.entries(modelFieldInputs)) {
-    $(selector).value = values[field];
+    $(selector).value = values[field] ?? "";
   }
   const keySet = Boolean(state.settings?.[`${modelSettingKeys[target].key}Set`]);
   $(modelFieldInputs.key).placeholder = secretPlaceholder(keySet);
@@ -343,6 +375,10 @@ function modelSettingsPatch() {
     patch[keys.url] = state.modelDraft[target].url;
     patch[keys.model] = state.modelDraft[target].model;
     patch[keys.key] = state.modelDraft[target].key;
+    if (state.modelDraft[target].maxTokens) {
+      patch[keys.maxTokens] = Number(state.modelDraft[target].maxTokens);
+    }
+    patch[keys.reasoningEffort] = state.modelDraft[target].reasoningEffort;
   }
   return patch;
 }
@@ -1113,11 +1149,11 @@ function wireDirtyState(selectors, saveSelector) {
 }
 
 wireDirtyState(
-  ["#summarization-enabled", "#summary-language"],
+  ["#summarization-enabled", "#summary-language", "#owner-profile"],
   "#save-digest-button",
 );
 wireDirtyState(
-  ["#llm-api-url", "#llm-model", "#llm-api-key"],
+  ["#llm-api-url", "#llm-model", "#llm-api-key", "#llm-max-tokens", "#llm-reasoning-effort"],
   "#save-llm-button",
 );
 wireDirtyState(
@@ -1370,6 +1406,8 @@ $("#test-llm-button").addEventListener("click", async () => {
         llmApiUrl: fields.url,
         llmModel: fields.model,
         llmApiKey: fields.key,
+        maxTokens: fields.maxTokens ? Number(fields.maxTokens) : undefined,
+        reasoningEffort: fields.reasoningEffort,
       }),
     });
     result.textContent = `${modelTabLabels[target]}: connected in ${response.latencyMs} ms. Reply: ${response.text}`;

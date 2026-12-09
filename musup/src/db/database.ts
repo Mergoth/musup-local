@@ -3,11 +3,12 @@ import path from "path";
 import { fileURLToPath } from "url";
 import initSqlJs, { type Database, type SqlValue } from "sql.js";
 import { config } from "../config.js";
+import { normalizeReasoningEffort, type ReasoningEffort } from "../digest/llmClient.js";
 
 export type AppSettings = {
   summarizationEnabled: boolean;
   summaryLanguage: string;
-  // Who reads the digest (family, roles, groups); decides which requests are relevant to them.
+  // Who reads the digest (family, ages, schools, classes, clubs/days); decides which requests apply.
   ownerProfile: string;
   whatsappDeliveryEnabled: boolean;
   whatsappDeliveryChatJid: string;
@@ -18,12 +19,18 @@ export type AppSettings = {
   llmApiUrl: string;
   llmModel: string;
   llmApiKey: string;
+  llmMaxTokens: number;
+  llmReasoningEffort: ReasoningEffort;
   visionApiUrl: string;
   visionModel: string;
   visionApiKey: string;
+  visionMaxTokens: number;
+  visionReasoningEffort: ReasoningEffort;
   transcriptionApiUrl: string;
   transcriptionModel: string;
   transcriptionApiKey: string;
+  transcriptionMaxTokens: number;
+  transcriptionReasoningEffort: ReasoningEffort;
   telegramBotToken: string;
   telegramChatIds: string[];
 };
@@ -183,6 +190,18 @@ function timesToCron(times: string[]): string {
   return `0 ${firstMinute} ${hours.join(",")} * * ?`;
 }
 
+function parsePositiveInt(value: string | undefined, fallback: number): number {
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 1 ? Math.floor(num) : fallback;
+}
+
+function validateMaxTokens(value: number, label: string): number {
+  if (!Number.isFinite(value) || value < 1 || value > 200000) {
+    throw new Error(`${label} must be between 1 and 200000`);
+  }
+  return Math.floor(value);
+}
+
 function validateDigestTimezone(timeZone: string): void {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone }).format(new Date());
@@ -303,12 +322,18 @@ export async function initDatabase(): Promise<void> {
   seedSetting("llmApiUrl", config.llmApiUrl);
   seedSetting("llmModel", config.llmModel);
   seedSetting("llmApiKey", config.llmApiKey);
+  seedSetting("llmMaxTokens", String(config.llmMaxTokens));
+  seedSetting("llmReasoningEffort", config.llmReasoningEffort);
   seedSetting("visionApiUrl", "");
   seedSetting("visionModel", "");
   seedSetting("visionApiKey", "");
+  seedSetting("visionMaxTokens", String(config.visionMaxTokens));
+  seedSetting("visionReasoningEffort", "");
   seedSetting("transcriptionApiUrl", "");
   seedSetting("transcriptionModel", "");
   seedSetting("transcriptionApiKey", "");
+  seedSetting("transcriptionMaxTokens", String(config.transcriptionMaxTokens));
+  seedSetting("transcriptionReasoningEffort", "");
   seedSetting("telegramBotToken", config.telegramBotToken || "");
   seedSetting("telegramChatIds", JSON.stringify(config.telegramChatIds));
   if (shouldResetScheduleForTimezone) {
@@ -334,12 +359,23 @@ export function getSettings(): AppSettings {
     llmApiUrl: getSetting("llmApiUrl") || config.llmApiUrl,
     llmModel: getSetting("llmModel") || config.llmModel,
     llmApiKey: getSetting("llmApiKey") || "",
+    llmMaxTokens: parsePositiveInt(getSetting("llmMaxTokens"), config.llmMaxTokens),
+    llmReasoningEffort: normalizeReasoningEffort(getSetting("llmReasoningEffort")),
     visionApiUrl: getSetting("visionApiUrl") || "",
     visionModel: getSetting("visionModel") || "",
     visionApiKey: getSetting("visionApiKey") || "",
+    visionMaxTokens: parsePositiveInt(getSetting("visionMaxTokens"), config.visionMaxTokens),
+    visionReasoningEffort: normalizeReasoningEffort(getSetting("visionReasoningEffort")),
     transcriptionApiUrl: getSetting("transcriptionApiUrl") || "",
     transcriptionModel: getSetting("transcriptionModel") || "",
     transcriptionApiKey: getSetting("transcriptionApiKey") || "",
+    transcriptionMaxTokens: parsePositiveInt(
+      getSetting("transcriptionMaxTokens"),
+      config.transcriptionMaxTokens,
+    ),
+    transcriptionReasoningEffort: normalizeReasoningEffort(
+      getSetting("transcriptionReasoningEffort"),
+    ),
     telegramBotToken: getSetting("telegramBotToken") || "",
     telegramChatIds: parseJsonArray(getSetting("telegramChatIds")),
   };
@@ -401,12 +437,39 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   if (typeof patch.llmApiUrl === "string") setSettingValue("llmApiUrl", patch.llmApiUrl);
   if (typeof patch.llmModel === "string") setSettingValue("llmModel", patch.llmModel);
   if (typeof patch.llmApiKey === "string") setSettingValue("llmApiKey", patch.llmApiKey);
+  if (typeof patch.llmMaxTokens === "number") {
+    setSettingValue("llmMaxTokens", String(validateMaxTokens(patch.llmMaxTokens, "Digest max tokens")));
+  }
+  if (typeof patch.llmReasoningEffort === "string") {
+    setSettingValue("llmReasoningEffort", normalizeReasoningEffort(patch.llmReasoningEffort));
+  }
   if (typeof patch.visionApiUrl === "string") setSettingValue("visionApiUrl", patch.visionApiUrl);
   if (typeof patch.visionModel === "string") setSettingValue("visionModel", patch.visionModel);
   if (typeof patch.visionApiKey === "string") setSettingValue("visionApiKey", patch.visionApiKey);
+  if (typeof patch.visionMaxTokens === "number") {
+    setSettingValue(
+      "visionMaxTokens",
+      String(validateMaxTokens(patch.visionMaxTokens, "Vision max tokens")),
+    );
+  }
+  if (typeof patch.visionReasoningEffort === "string") {
+    setSettingValue("visionReasoningEffort", normalizeReasoningEffort(patch.visionReasoningEffort));
+  }
   if (typeof patch.transcriptionApiUrl === "string") setSettingValue("transcriptionApiUrl", patch.transcriptionApiUrl);
   if (typeof patch.transcriptionModel === "string") setSettingValue("transcriptionModel", patch.transcriptionModel);
   if (typeof patch.transcriptionApiKey === "string") setSettingValue("transcriptionApiKey", patch.transcriptionApiKey);
+  if (typeof patch.transcriptionMaxTokens === "number") {
+    setSettingValue(
+      "transcriptionMaxTokens",
+      String(validateMaxTokens(patch.transcriptionMaxTokens, "Transcription max tokens")),
+    );
+  }
+  if (typeof patch.transcriptionReasoningEffort === "string") {
+    setSettingValue(
+      "transcriptionReasoningEffort",
+      normalizeReasoningEffort(patch.transcriptionReasoningEffort),
+    );
+  }
   if (typeof patch.telegramBotToken === "string") {
     setSettingValue("telegramBotToken", patch.telegramBotToken);
   }

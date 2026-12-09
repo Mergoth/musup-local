@@ -280,13 +280,13 @@
                   <div id="schedule-times-list" class="schedule-times-list"></div>
                   <p id="schedule-preview" class="muted"></p>
                 </div>
-                <label class="owner-profile-row">
-                  <span>
-                    <strong>About you</strong>
-                    <small>Who you are in these chats, so the digest keeps only what is meant for you.</small>
-                  </span>
-                  <textarea id="owner-profile" name="ownerProfile" rows="4" placeholder="Parent of Arseniy (class 4B). Kid trains taekwon-do at Invictus, colour belt. Not a coach or judge."></textarea>
-                </label>
+                <div class="owner-profile-row">
+                  <label for="owner-profile">
+                    <strong>About you &amp; your family</strong>
+                    <small>Include kids' ages, schools, classes, clubs/groups with training days, and exclusions (e.g. AMPA) so the digest keeps only what applies to you.</small>
+                  </label>
+                  <textarea id="owner-profile" name="ownerProfile" rows="5" placeholder="Luka (9, class 4B at CEIP Los Guindos): Taekwondo at Invictus (youngest group, Tue & Thu 18:00-19:00).&#10;Agniia (class 2°E at IES Fernando de los Ríos): Wushu at Club Andaluz de Wushu.&#10;Not in AMPA."></textarea>
+                </div>
                 <div class="digest-language-row">
                   <label class="setting-row">
                     <span>Language</span>
@@ -294,7 +294,7 @@
                   </label>
                   <button id="save-digest-button" class="primary-button save-button" type="button">Save</button>
                 </div>
-                <p id="digest-settings-result" class="form-result"></p>
+                <p id="digest-settings-result" class="form-result" role="status"></p>
               </article>
 
               <article class="panel">
@@ -315,14 +315,14 @@
                 <label class="setting-row">
                   <span>API URL</span>
                   <span class="input-with-action">
-                    <input id="llm-api-url" name="llmApiUrl" type="url" />
+                    <input id="llm-api-url" name="llmApiUrl" type="url" autocorrect="off" autocapitalize="none" spellcheck="false" />
                     <button class="secondary-button copy-to-all" type="button" data-field="url" title="Copy to all three models">⇉ copy to all</button>
                   </span>
                 </label>
                 <label class="setting-row">
                   <span>Model</span>
                   <span class="input-with-action">
-                    <input id="llm-model" name="llmModel" type="text" />
+                    <input id="llm-model" name="llmModel" type="text" autocorrect="off" autocapitalize="none" spellcheck="false" />
                     <button class="secondary-button copy-to-all" type="button" data-field="model" title="Copy to all three models">⇉ copy to all</button>
                   </span>
                 </label>
@@ -334,6 +334,20 @@
                     <button class="secondary-button copy-to-all" type="button" data-field="key" title="Copy to all three models">⇉ copy to all</button>
                   </span>
                 </div>
+                <label class="setting-row">
+                  <span>Max tokens</span>
+                  <input id="llm-max-tokens" name="llmMaxTokens" type="text" inputmode="numeric" placeholder="16000" />
+                </label>
+                <label class="setting-row">
+                  <span>Reasoning</span>
+                  <select id="llm-reasoning-effort" name="llmReasoningEffort">
+                    <option value="">Default (omit)</option>
+                    <option value="none">None</option>
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </label>
                 <div class="form-actions">
                   <button id="test-llm-button" class="secondary-button" type="button">
                     Test

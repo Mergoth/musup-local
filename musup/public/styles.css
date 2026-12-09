@@ -1191,3 +1191,11 @@ select[multiple] {
     padding-left: 0;
   }
 }
+
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

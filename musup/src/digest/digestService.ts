@@ -1,8 +1,9 @@
 import { config } from "../config.js";
 import { appLogger } from "../appLogger.js";
 import { loadMessages, markProcessed, purgeOldMessages } from "./messageStore.js";
-import { buildPrompt } from "./promptBuilder.js";
+import { buildDigestPrompt } from "./promptBuilder.js";
 import { summarize as defaultSummarize } from "./llmClient.js";
+import { mergeDeterministicItems } from "./deterministicItems.js";
 import {
   sendTelegramDocument,
   sendTelegramMessage,
@@ -17,10 +18,11 @@ import {
 import { deliverDigest, type DeliveryTarget } from "./digestDelivery.js";
 import type { DigestResult, WhatsappMessage } from "./types.js";
 import {
+  dedupeCrossSourceActions,
   parseStructuredSummary,
   renderStructuredSummary,
+  sortSummaryByDeadline,
   type StructuredSummary,
-  type StructuredSummaryChat,
 } from "./structuredSummary.js";
 import { ensureMediaProcessed } from "../media/mediaWorker.js";
 import { deleteMediaFile, getMediaItemsForMessages } from "../media/mediaStore.js";
@@ -54,39 +56,7 @@ export function isDeterministicDigestItem(message: WhatsappMessage): boolean {
   );
 }
 
-export function mergeDeterministicItems(
-  summary: StructuredSummary,
-  deterministicItems: WhatsappMessage[],
-): StructuredSummary {
-  if (deterministicItems.length === 0) return summary;
-
-  const chats: StructuredSummaryChat[] = summary.chats.map((chat) => ({
-    ...chat,
-    actionItems: [...chat.actionItems],
-    notes: [...chat.notes],
-    pictures: [...chat.pictures],
-    ...(chat.documents ? { documents: [...chat.documents] } : {}),
-  }));
-
-  for (const item of deterministicItems) {
-    let chat = chats.find((c) => c.chatJid === item.chatJid);
-    if (!chat) {
-      chat = {
-        chatJid: item.chatJid,
-        chatName: item.chatLabel,
-        actionItems: [],
-        notes: [],
-        pictures: [],
-      };
-      chats.push(chat);
-    }
-    if (item.text) {
-      chat.notes.push(item.text);
-    }
-  }
-
-  return { ...summary, chats };
-}
+export { mergeDeterministicItems };
 
 export type RunDigestOptions = {
   summarize?: (prompt: string) => Promise<string>;
@@ -207,13 +177,19 @@ export async function runDigest(options: RunDigestOptions = {}): Promise<DigestR
         }
       }
 
-      const prompt = buildPrompt(llmMessages, from, now);
-      const summarizeFn = options.summarize ?? defaultSummarize;
-      const rawSummary = await summarizeFn(prompt);
+      const digestPrompt = buildDigestPrompt(llmMessages, from, now);
+      const rawSummary = options.summarize
+        ? await options.summarize(`${digestPrompt.system}\n\n${digestPrompt.user}`)
+        : await defaultSummarize(digestPrompt);
       structured = parseStructuredSummary(rawSummary);
     }
 
-    structured = mergeDeterministicItems(structured, deterministicMessages);
+    structured = dedupeCrossSourceActions(structured, now);
+    structured = mergeDeterministicItems(structured, deterministicMessages, {
+      now,
+      summaryLanguage: settings.summaryLanguage,
+    });
+    structured = sortSummaryByDeadline(structured, now);
     const summary = renderStructuredSummary(structured);
 
     const targets: DeliveryTarget[] = options.targets ?? [];
@@ -292,6 +268,9 @@ export async function runDigest(options: RunDigestOptions = {}): Promise<DigestR
       deliveredToTelegram: settings.telegramEnabled,
       deliveredToWhatsapp: settings.whatsappDeliveryEnabled,
     });
+    const failedChatCount = delivery.unresolvedFailure
+      ? structured.chats.length
+      : delivery.failedChatJids.size;
     const result: DigestResult = {
       status: "ok",
       messageCount: processed.length,
@@ -302,6 +281,7 @@ export async function runDigest(options: RunDigestOptions = {}): Promise<DigestR
       deliveredToWhatsapp: settings.whatsappDeliveryEnabled,
       pictures: delivery.sentPictures,
       ...(delivery.sentDocuments.length > 0 ? { documents: delivery.sentDocuments } : {}),
+      ...(failedChatCount > 0 ? { failedChatCount } : {}),
     };
     safeRecordSummary(result);
     markDigestFinished(result);

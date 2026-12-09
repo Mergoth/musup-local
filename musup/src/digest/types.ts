@@ -47,4 +47,5 @@ export type DigestResult = {
   deliveredToWhatsapp?: boolean;
   pictures?: { messageId: string; caption: string }[];
   documents?: { messageId: string; caption: string }[];
+  failedChatCount?: number;
 };
