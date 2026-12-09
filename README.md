@@ -94,7 +94,7 @@ Séneca (`seneca.juntadeandalucia.es`) does not answer some cloud IP ranges, e.g
 IPASEN_PROXY_URL=http://host.docker.internal:3128
 ```
 
-One way to get such a proxy without opening anything to the internet: run a small CONNECT proxy (e.g. tinyproxy) on a machine at home, bound to its loopback, and keep a reverse SSH tunnel (`autossh -R 172.17.0.1:3128:127.0.0.1:3128`) from that machine to the VM, with a dedicated key that may only forward that port. `compose.prod.yml` maps `host.docker.internal` to the VM's Docker bridge (`172.17.0.1`), so the container reaches the tunnel there; the VM's sshd needs `GatewayPorts clientspecified` for that user and its firewall must accept the port from Docker networks only.
+One way to get such a proxy without opening anything to the internet: run a small CONNECT proxy (e.g. tinyproxy) on a machine at home, bound to its loopback, and keep a reverse SSH tunnel (`autossh -R 172.17.0.1:3128:127.0.0.1:3128`) from that machine to the VM, with a dedicated key that may only forward that port. `compose.prod.yml` maps `host.docker.internal` to the VM's Docker bridge (`172.17.0.1`), so the container reaches the tunnel there; the VM's sshd needs `GatewayPorts clientspecified` for that user and its firewall must accept the port from Docker networks only. [`scripts/nas/ipasen-relay/`](scripts/nas/ipasen-relay/) has the compose files for the home side and a setup script for the VM side.
 
 </details>
 
