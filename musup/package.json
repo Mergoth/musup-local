@@ -17,6 +17,7 @@
     "pino": "^9.6.0",
     "qrcode": "^1.5.4",
     "sql.js": "^1.14.1",
+    "undici": "^6.29.2",
     "unpdf": "2.2.2"
   },
   "devDependencies": {
