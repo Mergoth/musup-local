@@ -581,10 +581,11 @@ export async function collectIpasenAccount(
         });
       }
 
-      // 4c. Absences
+      // 4c. Absences & late arrivals
       const absences = await client.getAbsences(centre.enrollment);
       for (const abs of absences) {
-        const absKey = `${enrollmentKey}:absence:${abs.code}:${abs.justified ? "J" : "U"}`;
+        const absState = abs.late ? "R" : abs.justified ? "J" : "U";
+        const absKey = `${enrollmentKey}:absence:${abs.code}:${absState}`;
         if (isSeen(absKey)) continue;
         queueSeen(absKey);
 
@@ -593,9 +594,13 @@ export async function collectIpasenAccount(
           continue;
         }
 
+        const details = `${abs.date}${abs.section ? ` ${abs.section}` : ""}${abs.subject ? ` · ${abs.subject}` : ""}`;
         const statusText = abs.justified
           ? `justified${abs.motive ? ` (${abs.motive})` : ""}`
           : "not justified";
+        const text = abs.late
+          ? `⏰ Late arrival ${details}${abs.motive ? ` (${abs.motive})` : ""}`
+          : `🚫 Absence ${details} — ${statusText}`;
         items.push({
           source: SOURCE_ID,
           id: `ipasen:${absKey}`,
@@ -603,12 +608,14 @@ export async function collectIpasenAccount(
           threadLabel,
           timestamp: nextTs(),
           kind: "absence",
-          text: `🚫 Absence ${abs.date}${abs.section ? ` ${abs.section}` : ""}${abs.subject ? ` · ${abs.subject}` : ""} — ${statusText}`,
+          text,
           facts: {
             enrollment: centre.enrollment,
             code: abs.code,
             date: abs.date,
+            type: abs.type,
             justified: abs.justified,
+            late: abs.late,
             ...(abs.subject ? { subject: abs.subject } : {}),
           },
         });
@@ -650,18 +657,30 @@ export async function collectIpasenAccount(
     }
 
     // 5. Agenda events (next 14 days)
+    const activeCentreByEnrollment = new Map(
+      activeCentres.map((ac) => [ac.centre.enrollment, ac]),
+    );
     try {
       const agendaEvents = await client.getAgenda(
         formatIsoDate(today),
         formatIsoDate(addUtcDays(today, AGENDA_DAYS_AHEAD)),
       );
       for (const ev of agendaEvents) {
-        const evKey = `event:${sha1Short([
+        const matchedCentre = ev.enrollment
+          ? activeCentreByEnrollment.get(ev.enrollment)
+          : undefined;
+        const { threadId, threadLabel } = matchedCentre
+          ? threadForCentre(matchedCentre.child, matchedCentre.centre)
+          : { threadId: schoolThreadId, threadLabel: schoolThreadLabel };
+        const evHash = sha1Short([
           ev.initDate,
           ev.endDate ?? "",
           ev.initHour ?? "",
           ev.title,
-        ])}`;
+        ]);
+        const evKey = matchedCentre
+          ? `enrollment:${matchedCentre.centre.enrollment}:event:${evHash}`
+          : `event:${evHash}`;
         if (isSeen(evKey)) continue;
         queueSeen(evKey);
 
@@ -673,12 +692,13 @@ export async function collectIpasenAccount(
         items.push({
           source: SOURCE_ID,
           id: `ipasen:${evKey}`,
-          threadId: schoolThreadId,
-          threadLabel: schoolThreadLabel,
+          threadId,
+          threadLabel,
           timestamp: nextTs(),
           kind: "event",
           text: `📅 ${dateRange}${hours}: ${ev.title}${ev.category ? ` (${ev.category})` : ""}`,
           facts: {
+            ...(matchedCentre ? { enrollment: matchedCentre.centre.enrollment } : {}),
             date: ev.initDate,
             title: ev.title,
             ...(ev.category ? { category: ev.category } : {}),

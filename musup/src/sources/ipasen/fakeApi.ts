@@ -82,26 +82,25 @@ export class FakeIpasenApi {
                   start_date: yesterdayStr,
                   professor: "Molina",
                   descriptionCatacteva: "SPEAKING",
-                  diary_score: [
-                    {
-                      delivery_date: todayStr,
-                      note: 10,
-                      note_array: [{ note: 10, description: "ING.1" }],
-                    },
-                  ],
+                  note: "10",
+                  note_array: [{ note: 10, description: "ING.1" }],
+                  diary_score: [{ delivery_date: todayStr, note: "" }],
                 },
                 {
                   description_activity: "Unit 2 Exam",
                   start_date: fiveDaysAheadStr,
                   professor: "Molina",
                   descriptionCatacteva: "EXAM",
-                  diary_score: [{}],
+                  note_array: [],
+                  diary_score: [{ note: "" }],
                 },
                 {
                   description_activity: "Old Baseline Quiz",
                   start_date: twentyDaysAgoStr,
                   professor: "Molina",
-                  diary_score: [{ note: 8 }],
+                  note: "8",
+                  note_array: [],
+                  diary_score: [{ note: "" }],
                 },
               ],
             },
@@ -120,7 +119,9 @@ export class FakeIpasenApi {
                   start_date: yesterdayStr,
                   professor: "Sánchez, Pedro",
                   descriptionCatacteva: "AUDICIÓN",
-                  diary_score: [{ delivery_date: todayStr, note: 9 }],
+                  note: "9",
+                  note_array: [],
+                  diary_score: [{ delivery_date: todayStr, note: "" }],
                 },
               ],
             },
@@ -140,7 +141,9 @@ export class FakeIpasenApi {
           course: "1ª Evaluación",
           dateStart: termStartStr,
           dateFinish: termFinishStr,
-          grades: [
+          isFinished: false,
+          isActive: true,
+          subjects: [
             { subject: "Inglés", grade: "9" },
             { subject: "Matemáticas", grade: "8" },
           ],
@@ -152,6 +155,9 @@ export class FakeIpasenApi {
           course: "1ª Evaluación",
           dateStart: termStartStr,
           dateFinish: termFinishStr,
+          isFinished: false,
+          isActive: true,
+          subjects: [],
         },
       ],
     };
@@ -162,15 +168,22 @@ export class FakeIpasenApi {
           section: "Diciembre",
           items: [
             {
-              codeabsence: "A1",
+              codeabsence: 1001,
               dateabsence: yesterdayStr,
+              type: "I",
+              typetext: "Injustificada",
               canjustified: true,
+              codejustification: null,
+              motive: "",
               section: "9:00 - 9:30",
               subject: "Lengua",
             },
             {
-              codeabsence: "A2",
+              codeabsence: 1002,
               dateabsence: twoDaysAgoStr,
+              type: "J",
+              typetext: "Justificada",
+              canjustified: true,
               codejustification: "J2",
               motive: "Enfermedad",
               section: "10:00 - 11:00",
@@ -267,23 +280,38 @@ export class FakeIpasenApi {
 
     this.conversationsById = {
       100: [
-        { id: 99, subject: "Mensaje antiguo", body_message: "viejo", enrollment: Number(FAKE_ANA_SCHOOL) },
+        {
+          id: 99,
+          subject: "Mensaje antiguo",
+          body_message: "viejo",
+          enrollment: Number(FAKE_ANA_SCHOOL),
+          hasAttachment: false,
+          attachments: [],
+        },
         {
           id: 100,
           subject: "Excursión",
           body_message: "<p>El martes vamos de excursión. Traed gorra y agua.</p>",
           enrollment: Number(FAKE_ANA_SCHOOL),
-          sender: "García López, Laura",
           date: `${todayStr} 10:00`,
-          attachments: [{ attachmentName: "autorizacion.pdf", url: "https://example.org/autorizacion.pdf" }],
+          hasAttachment: true,
+          attachments: [
+            {
+              id: 501,
+              attachmentName: "autorizacion.pdf",
+              url: "https://example.org/autorizacion.pdf",
+              type: "pdf",
+            },
+          ],
         },
         {
           id: 100,
           subject: "Excursión",
           body_message: "<p>El martes vamos de excursión. Traed gorra y agua.</p>",
           enrollment: Number(FAKE_PABLO_SCHOOL),
-          sender: "García López, Laura",
           date: `${todayStr} 10:00`,
+          hasAttachment: false,
+          attachments: [],
         },
       ],
       101: [
@@ -292,9 +320,16 @@ export class FakeIpasenApi {
           subject: "Inglés",
           body_message: "Repasad la unidad 1 para el viernes.",
           enrollment: Number(FAKE_ANA_SCHOOL),
-          sender: "Molina",
           date: `${yesterdayStr} 14:30`,
-          attachments: [{ attachmentName: "unit1.pdf", url: "https://example.org/unit1.pdf" }],
+          hasAttachment: true,
+          attachments: [
+            {
+              id: 502,
+              attachmentName: "unit1.pdf",
+              url: "https://example.org/unit1.pdf",
+              type: "pdf",
+            },
+          ],
         },
       ],
       102: [
@@ -303,8 +338,9 @@ export class FakeIpasenApi {
           subject: "Concierto de Navidad",
           body_message: "<p>El concierto de piano será el 18/12 a las 18:00 en el auditorio.</p>",
           enrollment: Number(FAKE_ANA_CONSERVATORIO),
-          sender: "Sánchez, Pedro",
           date: `${yesterdayStr} 17:00`,
+          hasAttachment: false,
+          attachments: [],
         },
       ],
     };
@@ -372,6 +408,7 @@ export class FakeIpasenApi {
         initdate: threeDaysAheadStr,
         endDate: threeDaysAheadStr,
         title: "Festivo local",
+        enrollment: "",
         category: "Festivo",
       },
     ];
@@ -527,11 +564,15 @@ export class FakeIpasenApi {
         };
 
       case "generales/home": {
-        const sonsByName = new Map<string, Array<Record<string, unknown>>>();
+        const sonsByName = new Map<
+          string,
+          { fullname: string; simpleName: string; enrollment: Array<Record<string, unknown>> }
+        >();
         for (const son of this.infoSessionSons) {
           const simpleName = String(son.simpleName || son.fullname || "");
-          const list = sonsByName.get(simpleName) ?? [];
-          list.push({
+          const fullname = String(son.fullname || simpleName);
+          const group = sonsByName.get(simpleName) ?? { fullname, simpleName, enrollment: [] };
+          group.enrollment.push({
             enrollment: son.enrollment,
             denomination: son.description,
             center: son.centerCode,
@@ -539,7 +580,7 @@ export class FakeIpasenApi {
             unit: son.unity,
             tutor: son.tutor,
           });
-          sonsByName.set(simpleName, list);
+          sonsByName.set(simpleName, group);
         }
         return [
           {
@@ -547,10 +588,7 @@ export class FakeIpasenApi {
             notifications: [{ type: "FIRMAS", count: this.signatureHomeCount }],
             session: [
               {
-                sons: [...sonsByName.entries()].map(([simpleName, enrollment]) => ({
-                  simpleName,
-                  enrollment,
-                })),
+                sons: [...sonsByName.values()],
               },
             ],
           },

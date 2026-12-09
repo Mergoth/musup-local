@@ -195,14 +195,9 @@ test("grade and term grade changes emit exact old and new values", async () => {
   const englishActivities = (
     fakeApi.activityGradesByEnrollment[FAKE_ANA_SCHOOL]![0]!.subjects as any[]
   )[0].activities;
-  englishActivities[0].diary_score = [
-    {
-      delivery_date: formatSpanishDate(fakeApi.today),
-      note: 8,
-      note_array: [{ note: 8, description: "ING.1" }],
-    },
-  ];
-  (fakeApi.termGradesByEnrollment[FAKE_ANA_SCHOOL]![0]!.grades as any[])[1].grade = "9";
+  englishActivities[0].note = "8";
+  englishActivities[0].note_array = [{ note: 8, description: "ING.1" }];
+  (fakeApi.termGradesByEnrollment[FAKE_ANA_SCHOOL]![0]!.subjects as any[])[1].grade = "9";
 
   const changedItems = await collectIpasenAccount(account, { now: fakeApi.today });
   const gradeChange = changedItems.find((i) => i.kind === "grade");
@@ -305,13 +300,8 @@ test("digest sends only messages/notices to LLM, renders deterministic items exa
   const englishActivities = (
     fakeApi.activityGradesByEnrollment[FAKE_ANA_SCHOOL]![0]!.subjects as any[]
   )[0].activities;
-  englishActivities[0].diary_score = [
-    {
-      delivery_date: formatSpanishDate(fakeApi.today),
-      note: 7,
-      note_array: [{ note: 7, description: "ING.1" }],
-    },
-  ];
+  englishActivities[0].note = "7";
+  englishActivities[0].note_array = [{ note: 7, description: "ING.1" }];
 
   const gradesOnly = await runDigest({
     summarize: async (prompt) => {
@@ -542,7 +532,9 @@ function addRecentGrade(api: InstanceType<typeof FakeIpasenApi>, activity: strin
     description_activity: activity,
     start_date: formatSpanishDate(api.today),
     professor: "Molina",
-    diary_score: [{ delivery_date: formatSpanishDate(api.today), note: 6 }],
+    note: "6",
+    note_array: [],
+    diary_score: [{ delivery_date: formatSpanishDate(api.today), note: "" }],
   });
 }
 
@@ -712,13 +704,17 @@ test("a child only on the second account is still collected and flagged as not s
                 description_activity: "Roma",
                 start_date: formatSpanishDate(api.today),
                 professor: "Pérez, Juan",
-                diary_score: [{ delivery_date: formatSpanishDate(api.today), note: 7 }],
+                note: "7",
+                note_array: [],
+                diary_score: [{ delivery_date: formatSpanishDate(api.today), note: "" }],
               },
               {
                 description_activity: "Prehistoria antigua",
                 start_date: formatSpanishDate(addUtcDays(api.today, -30)),
                 professor: "Pérez, Juan",
-                diary_score: [{ note: 8 }],
+                note: "8",
+                note_array: [],
+                diary_score: [{ note: "" }],
               },
             ],
           },
@@ -848,4 +844,115 @@ test("one account failing (needs login or timeout) does not stop the other accou
   assert.equal(getIpasenAccount(dadId2)!.status, "ok");
   assert.ok(emittedOnTimeout.some((text) => text.includes("Speaking: 10")));
   assert.ok(emittedOnTimeout.some((text) => text.includes("Repasad la unidad 1")));
+});
+
+test("collector shows overall activity.note, renders late arrivals as late arrivals, re-reports absence justification once, and routes child agenda events", async () => {
+  await setupFreshAccount();
+  const todayStr = formatSpanishDate(fakeApi.today);
+  const threeDaysAheadStr = formatSpanishDate(addUtcDays(fakeApi.today, 3));
+
+  const englishActivities = (
+    fakeApi.activityGradesByEnrollment[FAKE_ANA_SCHOOL]![0]!.subjects as any[]
+  )[0].activities;
+  englishActivities.push(
+    {
+      description_activity: "Redacción",
+      start_date: todayStr,
+      professor: "Molina",
+      note: "7,5",
+      note_array: [],
+      diary_score: [{ note: "" }],
+    },
+    {
+      description_activity: "Proyecto oral",
+      start_date: todayStr,
+      professor: "Molina",
+      note: "Bien",
+      note_array: [],
+      diary_score: [{ note: "" }],
+    },
+  );
+
+  // Add a late arrival (type "R")
+  const absenceItems = (fakeApi.absencesByEnrollment[FAKE_ANA_SCHOOL]![0]!.items as any[]);
+  absenceItems.push({
+    codeabsence: 1003,
+    dateabsence: todayStr,
+    type: "R",
+    typetext: "Retraso",
+    canjustified: true,
+    codejustification: null,
+    motive: "",
+    section: "8:30 - 9:00",
+    subject: "Ciencias",
+  });
+
+  // Add a child-specific agenda event and an untracked-enrollment agenda event
+  fakeApi.agendaEvents.push(
+    {
+      initdate: threeDaysAheadStr,
+      endDate: threeDaysAheadStr,
+      title: "Reunión tutoría Ana",
+      enrollment: FAKE_ANA_SCHOOL,
+      category: null,
+    },
+    {
+      initdate: threeDaysAheadStr,
+      endDate: threeDaysAheadStr,
+      title: "Evento centro externo",
+      enrollment: "9999",
+      category: null,
+    },
+  );
+
+  const account = getIpasenAccount(accountId)!;
+  const firstRun = await collectIpasenAccount(account, { now: fakeApi.today });
+
+  // Overall activity.note grades appear in digest lines
+  const redaccion = firstRun.find((i) => i.kind === "grade" && i.text.includes("Redacción"));
+  assert.ok(redaccion);
+  assert.match(redaccion.text, /Redacción: 7,5/);
+  const proyecto = firstRun.find((i) => i.kind === "grade" && i.text.includes("Proyecto oral"));
+  assert.ok(proyecto);
+  assert.match(proyecto.text, /Proyecto oral: Bien/);
+
+  // Late arrival is shown as a late arrival, NOT as an absence
+  const late = firstRun.find((i) => i.kind === "absence" && i.text.includes("Ciencias"));
+  assert.ok(late);
+  assert.match(late.text, /Late arrival/);
+  assert.doesNotMatch(late.text, /Absence/i);
+  assert.equal(late.facts?.type, "R");
+  assert.equal(late.facts?.late, true);
+
+  // Agenda event with tracked enrollment routes to Ana's centre thread; empty & untracked stay account-wide
+  const childEvent = firstRun.find((i) => i.kind === "event" && i.text.includes("Reunión tutoría Ana"));
+  assert.ok(childEvent);
+  assert.equal(childEvent.threadId, `ipasen:enrollment:${FAKE_ANA_SCHOOL}`);
+  assert.equal(childEvent.threadLabel, "Ana · CEIP Test (iPasen)");
+  assert.equal(childEvent.facts?.enrollment, FAKE_ANA_SCHOOL);
+
+  const holidayEvent = firstRun.find((i) => i.kind === "event" && i.text.includes("Festivo local"));
+  assert.ok(holidayEvent);
+  assert.equal(holidayEvent.threadId, "ipasen:school");
+  assert.equal(holidayEvent.threadLabel, "School (iPasen)");
+
+  const untrackedEvent = firstRun.find(
+    (i) => i.kind === "event" && i.text.includes("Evento centro externo"),
+  );
+  assert.ok(untrackedEvent);
+  assert.equal(untrackedEvent.threadId, "ipasen:school");
+
+  // Justify the previously unjustified absence (code 1001, Lengua): seen key changes so justification is reported once
+  absenceItems[0].type = "J";
+  absenceItems[0].typetext = "Justificada";
+  absenceItems[0].motive = "Cita médica";
+
+  const secondRun = await collectIpasenAccount(account, { now: fakeApi.today });
+  assert.equal(secondRun.length, 1);
+  assert.equal(secondRun[0]!.kind, "absence");
+  assert.match(secondRun[0]!.text, /Absence .*Lengua — justified \(Cita médica\)/);
+
+  // Third run emits nothing new
+  const thirdRun = await collectIpasenAccount(account, { now: fakeApi.today });
+  assert.equal(thirdRun.length, 0);
 });

@@ -5,6 +5,7 @@ import {
   IpasenAuthError,
   IpasenClient,
   IpasenTwoFactorRequiredError,
+  mergeMessageCopies,
   redactIpasenSecrets,
   type IpasenSessionState,
   type IpasenSessionStore,
@@ -175,7 +176,7 @@ test("read endpoints parse grades, term grades, subjects, tutor, absences, agend
   const grades = await client.getActivityGrades(FAKE_ANA_SCHOOL);
   assert.equal(grades.length, 3);
   const speaking = grades.find((g) => g.activity === "Speaking")!;
-  assert.equal(speaking.grade, 10);
+  assert.equal(speaking.grade, "10");
   assert.equal(speaking.criteriaGrades[0]!.grade, 10);
   const exam = grades.find((g) => g.activity === "Unit 2 Exam")!;
   assert.equal(exam.grade, undefined);
@@ -193,11 +194,16 @@ test("read endpoints parse grades, term grades, subjects, tutor, absences, agend
 
   const absences = await client.getAbsences(FAKE_ANA_SCHOOL);
   assert.equal(absences.length, 2);
+  assert.equal(absences[0]!.type, "I");
   assert.equal(absences[0]!.justified, false);
+  assert.equal(absences[0]!.late, false);
+  assert.equal(absences[1]!.type, "J");
   assert.equal(absences[1]!.justified, true);
+  assert.equal(absences[1]!.late, false);
 
   const agenda = await client.getAgenda("2026-12-09", "2026-12-23");
   assert.equal(agenda[0]!.title, "Festivo local");
+  assert.equal(agenda[0]!.enrollment, undefined);
 
   const auths = await client.getAuthorizations(FAKE_ANA_SCHOOL);
   assert.equal(auths.filter((a) => !a.signed).length, 1);
@@ -211,4 +217,138 @@ test("read endpoints parse grades, term grades, subjects, tutor, absences, agend
     posts.map((c) => c.path),
     ["security/oauth/token"],
   );
+});
+
+test("activity.note takes precedence over diary_score.note and falls back only when empty", async () => {
+  const api = new FakeIpasenApi();
+  api.activityGradesByEnrollment[FAKE_ANA_SCHOOL] = [
+    {
+      description: "1ª Evaluación",
+      subjects: [
+        {
+          name: "Música",
+          activities: [
+            {
+              description_activity: "Solfeo",
+              note: "7,5",
+              note_array: [],
+              diary_score: [{ note: "5" }],
+            },
+            {
+              description_activity: "Ritmo",
+              note: "Bien",
+              note_array: [],
+              diary_score: [{ note: "" }],
+            },
+            {
+              description_activity: "Legacy diary only",
+              note: "",
+              note_array: [],
+              diary_score: [{ note: 9 }],
+            },
+          ],
+        },
+      ],
+    },
+  ];
+  const { store } = memoryStore({ username: "parent1", password: "pw" });
+  const client = new IpasenClient({ store, fetchImpl: api.createFetch() });
+
+  const grades = await client.getActivityGrades(FAKE_ANA_SCHOOL);
+  assert.equal(grades.find((g) => g.activity === "Solfeo")!.grade, "7,5");
+  assert.equal(grades.find((g) => g.activity === "Ritmo")!.grade, "Bien");
+  assert.equal(grades.find((g) => g.activity === "Legacy diary only")!.grade, 9);
+});
+
+test("absences classify J/I/R by type and fall back to motive/codejustification only when type is missing", async () => {
+  const api = new FakeIpasenApi();
+  api.absencesByEnrollment[FAKE_ANA_SCHOOL] = [
+    {
+      section: "Diciembre",
+      items: [
+        {
+          codeabsence: 1,
+          dateabsence: "01/12/2026",
+          type: "J",
+          typetext: "Justificada",
+          codejustification: null,
+          motive: "",
+        },
+        {
+          codeabsence: 2,
+          dateabsence: "02/12/2026",
+          type: "I",
+          typetext: "Injustificada",
+          codejustification: "IGN",
+          motive: "Should not justify when type=I",
+        },
+        {
+          codeabsence: 3,
+          dateabsence: "03/12/2026",
+          type: "R",
+          typetext: "Retraso",
+          codejustification: null,
+          motive: "",
+        },
+        {
+          codeabsence: 4,
+          dateabsence: "04/12/2026",
+          codejustification: "LEGACY",
+          motive: "Médico",
+        },
+        {
+          codeabsence: 5,
+          dateabsence: "05/12/2026",
+        },
+      ],
+    },
+  ];
+  const { store } = memoryStore({ username: "parent1", password: "pw" });
+  const client = new IpasenClient({ store, fetchImpl: api.createFetch() });
+
+  const absences = await client.getAbsences(FAKE_ANA_SCHOOL);
+  assert.deepEqual(
+    absences.map((a) => ({ code: a.code, type: a.type, justified: a.justified, late: a.late, typeText: a.typeText })),
+    [
+      { code: "1", type: "J", justified: true, late: false, typeText: "Justificada" },
+      { code: "2", type: "I", justified: false, late: false, typeText: "Injustificada" },
+      { code: "3", type: "R", justified: false, late: true, typeText: "Retraso" },
+      { code: "4", type: "J", justified: true, late: false, typeText: undefined },
+      { code: "5", type: "I", justified: false, late: false, typeText: undefined },
+    ],
+  );
+});
+
+test("readMessage and mergeMessageCopies ignore null or empty enrollments", async () => {
+  const api = new FakeIpasenApi();
+  api.conversationsById[200] = [
+    {
+      id: 200,
+      subject: "Aviso",
+      body_message: "<p>Hola</p>",
+      enrollment: null,
+      date: "08/12/2026 10:00",
+      attachments: [],
+    },
+    {
+      id: 200,
+      subject: "Aviso",
+      body_message: "<p>Hola</p>",
+      enrollment: "",
+      date: "08/12/2026 10:00",
+      attachments: [],
+    },
+  ];
+  const { store } = memoryStore({ username: "parent1", password: "pw" });
+  const client = new IpasenClient({ store, fetchImpl: api.createFetch() });
+
+  const full = await client.readMessage(200);
+  assert.deepEqual(full.enrollments, []);
+  assert.deepEqual(full.students, []);
+
+  const merged = mergeMessageCopies([
+    { id: 200, enrollment: null, subject: "Aviso", body_message: "<p>Hola</p>", isread: false },
+    { id: 200, enrollment: "   ", subject: "Aviso", body_message: "<p>Hola</p>", isread: false },
+  ]);
+  assert.deepEqual(merged[0]!.enrollments, []);
 });
