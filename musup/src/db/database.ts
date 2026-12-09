@@ -240,10 +240,12 @@ export async function initDatabase(): Promise<void> {
 
     create table if not exists media_items (
       message_id text primary key,
+      parent_message_id text,
       chat_jid text not null,
       kind text not null,
       status text not null,
       mime_type text not null default '',
+      file_name text,
       file_path text,
       result_text text,
       error text,
@@ -273,6 +275,19 @@ export async function initDatabase(): Promise<void> {
     create index if not exists idx_auth_sessions_expires_at on auth_sessions(expires_at);
     create index if not exists idx_source_seen_source_seen_at on source_seen(source, seen_at);
   `);
+
+  const mediaColumns = new Set(
+    allRows("pragma table_info(media_items)").map((row) => String(row.name || "")),
+  );
+  if (!mediaColumns.has("parent_message_id")) {
+    getDb().exec("alter table media_items add column parent_message_id text");
+  }
+  if (!mediaColumns.has("file_name")) {
+    getDb().exec("alter table media_items add column file_name text");
+  }
+  getDb().exec(
+    "create index if not exists idx_media_items_parent_message_id on media_items(parent_message_id)",
+  );
 
   const shouldResetScheduleForTimezone = !hasSetting("digestTimezone");
 

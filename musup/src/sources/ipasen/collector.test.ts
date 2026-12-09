@@ -15,7 +15,8 @@ const { collectPolledSources, registerSources, resetSourceAlertStateForTests } =
 );
 const { runDigest } = await import("../../digest/digestService.js");
 const { markExistingMessagesUnprocessed } = await import("../../digest/messageStore.js");
-const { IpasenClient } = await import("./client.js");
+const { IpasenClient, IPASEN_USER_AGENT } = await import("./client.js");
+const { getMediaItemsByParent } = await import("../../media/mediaStore.js");
 const {
   FAKE_ANA_CONSERVATORIO,
   FAKE_ANA_SCHOOL,
@@ -955,4 +956,193 @@ test("collector shows overall activity.note, renders late arrivals as late arriv
   // Third run emits nothing new
   const thirdRun = await collectIpasenAccount(account, { now: fakeApi.today });
   assert.equal(thirdRun.length, 0);
+});
+
+function buildMinimalTextPdf(text: string): Buffer {
+  const stream = `BT /F1 14 Tf 20 80 Td (${text}) Tj ET`;
+  const objs = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
+    `4 0 obj\n<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream\nendobj\n`,
+    "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets = [0];
+  for (const obj of objs) {
+    offsets.push(Buffer.byteLength(out));
+    out += obj;
+  }
+  const xrefPos = Buffer.byteLength(out);
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i < offsets.length; i += 1) {
+    out += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  }
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return Buffer.from(out, "binary");
+}
+
+test("message with jpg, pdf, and docx attachments creates linked media entries and keeps all names in text", async () => {
+  await setupFreshAccount();
+  const todayStr = formatSpanishDate(fakeApi.today);
+  const jpgBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const pdfBytes = buildMinimalTextPdf("Excursion al museo 12 EUR");
+  const baseDownload = "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men";
+
+  fakeApi.attachmentsByCode["5501"] = { data: jpgBytes, mimeType: "image/jpeg", fileName: "flyer.jpg" };
+  fakeApi.attachmentsByCode["5502"] = { data: pdfBytes, mimeType: "application/pdf", fileName: "circular.pdf" };
+  fakeApi.attachmentsByCode["5503"] = {
+    data: Buffer.from("PK-docx"),
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    fileName: "notes.docx",
+  };
+
+  fakeApi.messagesPages[1]!.push({
+    id: 550,
+    id_message: 5500,
+    enrollment: Number(FAKE_ANA_SCHOOL),
+    isread: false,
+    sender: "Dirección",
+    subject: "Excursión y circular",
+    body_message: "<p>Adjuntamos cartel, circular y notas.</p>",
+    date: `${todayStr} 11:00`,
+    has_adj: true,
+  });
+  fakeApi.conversationsById[550] = [
+    {
+      id: 550,
+      subject: "Excursión y circular",
+      body_message: "<p>Adjuntamos cartel, circular y notas.</p>",
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      date: `${todayStr} 11:00`,
+      hasAttachment: true,
+      attachments: [
+        { id: 5501, attachmentName: "flyer.jpg", url: `${baseDownload}?code=5501`, type: "jpg" },
+        { id: 5502, attachmentName: "circular.pdf", url: `${baseDownload}?code=5502`, type: "pdf" },
+        { id: 5503, attachmentName: "notes.docx", url: `${baseDownload}?code=5503`, type: "docx" },
+      ],
+    },
+  ];
+
+  const account = getIpasenAccount(accountId)!;
+  const items = await collectIpasenAccount(account, { now: fakeApi.today });
+  const msg = items.find((item) => item.id === "ipasen:msg:550");
+  assert.ok(msg);
+  assert.match(msg.text, /📎 flyer\.jpg, circular\.pdf, notes\.docx/);
+
+  const media = getMediaItemsByParent("ipasen:msg:550");
+  assert.equal(media.length, 2);
+
+  const imgEntry = media.find((m) => m.fileName === "flyer.jpg");
+  const pdfEntry = media.find((m) => m.fileName === "circular.pdf");
+  assert.ok(imgEntry);
+  assert.ok(pdfEntry);
+  assert.equal(imgEntry.parentMessageId, "ipasen:msg:550");
+  assert.equal(imgEntry.kind, "picture");
+  assert.equal(imgEntry.mimeType, "image/jpeg");
+  assert.equal(imgEntry.status, "pending");
+  assert.ok(imgEntry.filePath && fs.existsSync(imgEntry.filePath));
+  assert.deepEqual(fs.readFileSync(imgEntry.filePath!), jpgBytes);
+
+  assert.equal(pdfEntry.parentMessageId, "ipasen:msg:550");
+  assert.equal(pdfEntry.kind, "document");
+  assert.equal(pdfEntry.mimeType, "application/pdf");
+  assert.equal(pdfEntry.status, "pending");
+  assert.ok(pdfEntry.filePath && fs.existsSync(pdfEntry.filePath));
+  assert.deepEqual(fs.readFileSync(pdfEntry.filePath!), pdfBytes);
+
+  // docx is name-only and was not downloaded
+  const downloadCalls = fakeApi.calls.filter((c) => c.path === "mensajeria/descarga-adj-men");
+  assert.deepEqual(
+    downloadCalls.map((c) => c.params.code),
+    ["5501", "5502"],
+  );
+  for (const call of downloadCalls) {
+    assert.equal(call.method, "GET");
+    assert.match(call.headers["authorization"] || "", /^Bearer /);
+    assert.equal(call.headers["user-agent"], IPASEN_USER_AGENT);
+  }
+});
+
+test("digest with PDF text layer and vision off includes PDF excerpt in prompt and forwards PDF as document", async () => {
+  await setupFreshAccount();
+  updateSettings({ visionApiUrl: "", visionModel: "", visionApiKey: "" });
+
+  const todayStr = formatSpanishDate(fakeApi.today);
+  const pdfBytes = buildMinimalTextPdf("Autorizacion museo viernes 12 EUR");
+  const jpgBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+  const baseDownload = "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men";
+
+  fakeApi.attachmentsByCode["5601"] = { data: jpgBytes, mimeType: "image/jpeg", fileName: "cartel.jpg" };
+  fakeApi.attachmentsByCode["5602"] = { data: pdfBytes, mimeType: "application/pdf", fileName: "autorizacion.pdf" };
+  fakeApi.messagesPages[1]!.push({
+    id: 560,
+    id_message: 5600,
+    enrollment: Number(FAKE_ANA_SCHOOL),
+    isread: false,
+    sender: "Tutora",
+    subject: "Museo",
+    body_message: "<p>Os envío la autorización.</p>",
+    date: `${todayStr} 12:00`,
+    has_adj: true,
+  });
+  fakeApi.conversationsById[560] = [
+    {
+      id: 560,
+      subject: "Museo",
+      body_message: "<p>Os envío la autorización.</p>",
+      enrollment: Number(FAKE_ANA_SCHOOL),
+      date: `${todayStr} 12:00`,
+      hasAttachment: true,
+      attachments: [
+        { id: 5601, attachmentName: "cartel.jpg", url: `${baseDownload}?code=5601`, type: "jpg" },
+        { id: 5602, attachmentName: "autorizacion.pdf", url: `${baseDownload}?code=5602`, type: "pdf" },
+      ],
+    },
+  ];
+
+  const prompts: string[] = [];
+  const sentDocs: Array<{ fileName: string; mimeType: string; caption: string; bytes: Buffer }> = [];
+  const result = await runDigest({
+    summarize: async (prompt) => {
+      prompts.push(prompt);
+      return JSON.stringify({
+        askedText: "asks",
+        emptySummaryText: "Nothing new",
+        chats: [
+          {
+            chatJid: `ipasen:enrollment:${FAKE_ANA_SCHOOL}`,
+            chatName: "Ana · CEIP Test (iPasen)",
+            actionItems: [{ requestedBy: "Tutora", audience: "", action: "Sign museum permission (12 EUR)" }],
+            notes: [],
+            pictures: [],
+            documents: [{ messageId: "ipasen:msg:560#att:1", caption: "Museum permission form" }],
+          },
+        ],
+      });
+    },
+    targets: [
+      {
+        name: "test-target",
+        sendText: async () => {},
+        sendPhoto: async () => {},
+        sendDocument: async (bytes, fileName, mimeType, caption) => {
+          sentDocs.push({ bytes, fileName, mimeType, caption });
+        },
+      },
+    ],
+  });
+
+  assert.equal(result.status, "ok");
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0]!, /📎 cartel\.jpg, autorizacion\.pdf/);
+  assert.match(prompts[0]!, /\[pdf: autorizacion\.pdf\] Autorizacion museo viernes 12 EUR/);
+  assert.match(prompts[0]!, /ipasen:msg:560#att:1/);
+  assert.doesNotMatch(prompts[0]!, /ipasen:msg:560#att:0/);
+
+  assert.equal(sentDocs.length, 1);
+  assert.equal(sentDocs[0]!.fileName, "autorizacion.pdf");
+  assert.equal(sentDocs[0]!.mimeType, "application/pdf");
+  assert.equal(sentDocs[0]!.caption, "Museum permission form");
+  assert.deepEqual(sentDocs[0]!.bytes, pdfBytes);
 });

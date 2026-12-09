@@ -119,3 +119,225 @@ test("leftover downloads from a crash become unavailable on start", async () => 
   startMediaWorker();
   assert.equal(store.getMediaItem("crash1")?.status, "unavailable");
 });
+
+function makeTextPdf(text: string): Buffer {
+  const stream = `BT /F1 16 Tf 20 80 Td (${text}) Tj ET`;
+  const objs = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
+    `4 0 obj\n<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream\nendobj\n`,
+    "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets = [0];
+  for (const obj of objs) {
+    offsets.push(Buffer.byteLength(out));
+    out += obj;
+  }
+  const xrefPos = Buffer.byteLength(out);
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i < offsets.length; i += 1) {
+    out += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  }
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return Buffer.from(out, "binary");
+}
+
+function makeScannedImagePdf(w = 40, h = 40): Buffer {
+  const rgb = Buffer.alloc(w * h * 3, 180);
+  const content = `q ${w} 0 0 ${h} 0 0 cm /Im1 Do Q`;
+  const parts: Buffer[] = [];
+  const offsets = [0];
+  let len = 0;
+  const push = (buf: Buffer) => {
+    parts.push(buf);
+    len += buf.length;
+  };
+  push(Buffer.from("%PDF-1.4\n", "binary"));
+  const addObj = (id: number, header: string, stream?: Buffer) => {
+    offsets.push(len);
+    push(Buffer.from(`${id} 0 obj\n${header}\n`, "binary"));
+    if (stream) {
+      push(Buffer.from("stream\n", "binary"));
+      push(stream);
+      push(Buffer.from("\nendstream\n", "binary"));
+    }
+    push(Buffer.from("endobj\n", "binary"));
+  };
+  addObj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  addObj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  addObj(
+    3,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >>`,
+  );
+  addObj(4, `<< /Length ${Buffer.byteLength(content)} >>`, Buffer.from(content, "binary"));
+  addObj(
+    5,
+    `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${rgb.length} >>`,
+    rgb,
+  );
+  const xrefPos = len;
+  let trailer = `xref\n0 6\n0000000000 65535 f \n`;
+  for (let i = 1; i < offsets.length; i += 1) {
+    trailer += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  }
+  trailer += `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  push(Buffer.from(trailer, "binary"));
+  return Buffer.concat(parts);
+}
+
+function makeEmptyPdf(): Buffer {
+  const objs = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\n",
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets = [0];
+  for (const obj of objs) {
+    offsets.push(Buffer.byteLength(out));
+    out += obj;
+  }
+  const xrefPos = Buffer.byteLength(out);
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i < offsets.length; i += 1) {
+    out += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  }
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return Buffer.from(out, "binary");
+}
+
+test("image attachment goes through describeImage and keeps its file", async () => {
+  updateSettings({ visionApiUrl: "http://v", visionModel: "m", visionApiKey: "k" });
+  const filePath = path.join(store.mediaDir(), "att_img.png");
+  fs.writeFileSync(filePath, "png-bytes");
+  store.upsertMediaItem({
+    messageId: "ipasen:msg:10#att:0",
+    parentMessageId: "ipasen:msg:10",
+    chatJid: "ipasen:enrollment:1001",
+    kind: "picture",
+    status: "pending",
+    mimeType: "image/png",
+    fileName: "flyer.png",
+    filePath,
+  });
+
+  let receivedMime = "";
+  await processMediaItem("ipasen:msg:10#att:0", {
+    ...unused,
+    describeImage: async (_buf, mime) => {
+      receivedMime = mime;
+      return "School festival on Friday at 18:00";
+    },
+  });
+
+  const item = store.getMediaItem("ipasen:msg:10#att:0");
+  assert.equal(receivedMime, "image/png");
+  assert.equal(item?.status, "done");
+  assert.equal(item?.resultText, "School festival on Friday at 18:00");
+  assert.equal(fs.existsSync(filePath), true);
+});
+
+test("PDF with text layer extracts excerpt without calling describeImage, even with vision off", async () => {
+  updateSettings({ visionApiUrl: "", visionModel: "", visionApiKey: "" });
+  const filePath = path.join(store.mediaDir(), "att_text.pdf");
+  fs.writeFileSync(filePath, makeTextPdf("Excursion al museo el jueves - precio 12 EUR"));
+  store.upsertMediaItem({
+    messageId: "ipasen:msg:11#att:0",
+    parentMessageId: "ipasen:msg:11",
+    chatJid: "ipasen:enrollment:1001",
+    kind: "document",
+    status: "pending",
+    mimeType: "application/pdf",
+    fileName: "circular.pdf",
+    filePath,
+  });
+
+  await processMediaItem("ipasen:msg:11#att:0", unused);
+
+  const item = store.getMediaItem("ipasen:msg:11#att:0");
+  assert.equal(item?.status, "done");
+  assert.equal(item?.resultText, "Excursion al museo el jueves - precio 12 EUR");
+  assert.equal(fs.existsSync(filePath), true);
+});
+
+test("scanned PDF without text layer sends page 1 PNG to vision when configured, or stays not_configured when off", async () => {
+  const filePath = path.join(store.mediaDir(), "att_scan.pdf");
+  fs.writeFileSync(filePath, makeScannedImagePdf());
+  store.upsertMediaItem({
+    messageId: "ipasen:msg:12#att:0",
+    parentMessageId: "ipasen:msg:12",
+    chatJid: "ipasen:enrollment:1001",
+    kind: "document",
+    status: "pending",
+    mimeType: "application/pdf",
+    fileName: "scan.pdf",
+    filePath,
+  });
+
+  // With vision off -> not_configured, nothing breaks
+  updateSettings({ visionApiUrl: "", visionModel: "", visionApiKey: "" });
+  await processMediaItem("ipasen:msg:12#att:0", unused);
+  assert.equal(store.getMediaItem("ipasen:msg:12#att:0")?.status, "not_configured");
+  assert.equal(fs.existsSync(filePath), true);
+
+  // With vision enabled -> renders page 1 PNG and sends it to describeImage
+  updateSettings({ visionApiUrl: "http://v", visionModel: "m", visionApiKey: "k" });
+  let sentPngHeader = "";
+  let sentMime = "";
+  await processMediaItem("ipasen:msg:12#att:0", {
+    ...unused,
+    describeImage: async (buf, mime) => {
+      sentPngHeader = buf.subarray(0, 8).toString("hex");
+      sentMime = mime;
+      return "Scanned permission slip";
+    },
+  });
+
+  const item = store.getMediaItem("ipasen:msg:12#att:0");
+  assert.equal(sentMime, "image/png");
+  assert.equal(sentPngHeader, "89504e470d0a1a0a");
+  assert.equal(item?.status, "done");
+  assert.equal(item?.resultText, "Scanned permission slip");
+  assert.equal(fs.existsSync(filePath), true);
+});
+
+test("PDF with neither text layer nor embedded image keeps name only, and docx is name only", async () => {
+  updateSettings({ visionApiUrl: "http://v", visionModel: "m", visionApiKey: "k" });
+
+  const emptyPdfPath = path.join(store.mediaDir(), "att_empty.pdf");
+  fs.writeFileSync(emptyPdfPath, makeEmptyPdf());
+  store.upsertMediaItem({
+    messageId: "ipasen:msg:13#att:0",
+    parentMessageId: "ipasen:msg:13",
+    chatJid: "ipasen:enrollment:1001",
+    kind: "document",
+    status: "pending",
+    mimeType: "application/pdf",
+    fileName: "drawing.pdf",
+    filePath: emptyPdfPath,
+  });
+  await processMediaItem("ipasen:msg:13#att:0", unused);
+  const emptyItem = store.getMediaItem("ipasen:msg:13#att:0");
+  assert.equal(emptyItem?.status, "done");
+  assert.equal(emptyItem?.resultText, null);
+
+  const docxPath = path.join(store.mediaDir(), "att_doc.docx");
+  fs.writeFileSync(docxPath, "docx-bytes");
+  store.upsertMediaItem({
+    messageId: "ipasen:msg:14#att:0",
+    parentMessageId: "ipasen:msg:14",
+    chatJid: "ipasen:enrollment:1001",
+    kind: "document",
+    status: "pending",
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    fileName: "notes.docx",
+    filePath: docxPath,
+  });
+  await processMediaItem("ipasen:msg:14#att:0", unused);
+  const docxItem = store.getMediaItem("ipasen:msg:14#att:0");
+  assert.equal(docxItem?.status, "done");
+  assert.equal(docxItem?.resultText, null);
+  assert.equal(fs.existsSync(docxPath), false);
+});

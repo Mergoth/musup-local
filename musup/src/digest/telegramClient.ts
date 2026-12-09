@@ -79,7 +79,14 @@ export function telegramPhotoCaption(text: string): string {
   return `${caption}…`;
 }
 
-export async function sendTelegramPhoto(photo: Buffer, caption: string): Promise<void> {
+async function sendTelegramMedia(
+  method: "sendPhoto" | "sendDocument",
+  field: "photo" | "document",
+  data: Buffer,
+  fileName: string,
+  mimeType: string | undefined,
+  caption: string,
+): Promise<void> {
   const { telegramBotToken: botToken, telegramChatIds: chatIds } = getSettings();
   if (!botToken || chatIds.length === 0) {
     throw new Error("Telegram bot token or chat IDs are not configured");
@@ -88,22 +95,45 @@ export async function sendTelegramPhoto(photo: Buffer, caption: string): Promise
   for (const chatId of chatIds) {
     const form = new FormData();
     form.append("chat_id", chatId);
-    form.append("photo", new Blob([new Uint8Array(photo)]), "picture.jpg");
+    const blob = mimeType
+      ? new Blob([new Uint8Array(data)], { type: mimeType })
+      : new Blob([new Uint8Array(data)]);
+    form.append(field, blob, fileName);
     if (caption) {
       form.append("caption", telegramPhotoCaption(caption));
       form.append("parse_mode", "HTML");
     }
 
-    const response = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+    const response = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
       method: "POST",
       body: form,
     });
     if (!response.ok) {
       const body = await response.text();
-      appLogger.error("Telegram sendPhoto failed", { chatId, status: response.status, body });
-      throw new Error(`Telegram sendPhoto failed for chatId=${chatId}: status=${response.status}`);
+      appLogger.error(`Telegram ${method} failed`, { chatId, status: response.status, body });
+      throw new Error(`Telegram ${method} failed for chatId=${chatId}: status=${response.status}`);
     }
   }
+}
+
+export async function sendTelegramPhoto(photo: Buffer, caption: string): Promise<void> {
+  await sendTelegramMedia("sendPhoto", "photo", photo, "picture.jpg", undefined, caption);
+}
+
+export async function sendTelegramDocument(
+  document: Buffer,
+  fileName: string,
+  mimeType: string,
+  caption: string,
+): Promise<void> {
+  await sendTelegramMedia(
+    "sendDocument",
+    "document",
+    document,
+    fileName.trim() || "document.pdf",
+    mimeType || "application/pdf",
+    caption,
+  );
 }
 
 export async function sendTelegramMessage(text: string): Promise<void> {

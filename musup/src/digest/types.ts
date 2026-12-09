@@ -5,6 +5,14 @@ import type {
   SourceItemKind,
 } from "../sources/types.js";
 
+export type SendableMedia = {
+  mediaId: string;
+  kind: "picture" | "document";
+  filePath: string;
+  fileName?: string;
+  mimeType?: string;
+};
+
 export type WhatsappMessage = {
   source?: SourceId;
   kind?: SourceItemKind;
@@ -23,6 +31,8 @@ export type WhatsappMessage = {
   // Set for pictures whose file is still on disk and can be sent with the digest.
   sendablePicture?: boolean;
   pictureFilePath?: string;
+  // Set for message attachments (images or PDFs) stored on disk that can be forwarded with the digest.
+  sendableAttachments?: SendableMedia[];
 };
 
 export type DigestResult = {
@@ -36,4 +46,5 @@ export type DigestResult = {
   deliveredToTelegram?: boolean;
   deliveredToWhatsapp?: boolean;
   pictures?: { messageId: string; caption: string }[];
+  documents?: { messageId: string; caption: string }[];
 };

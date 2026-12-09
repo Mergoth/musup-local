@@ -16,7 +16,8 @@
     "ffmpeg-static": "5.2.0",
     "pino": "^9.6.0",
     "qrcode": "^1.5.4",
-    "sql.js": "^1.14.1"
+    "sql.js": "^1.14.1",
+    "unpdf": "2.2.2"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

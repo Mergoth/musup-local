@@ -5,10 +5,18 @@ import { appLogger } from "../appLogger.js";
 import { recordEvent } from "../db/database.js";
 import type { NormalizedMessage } from "../normalize.js";
 import { mediaDir, updateMediaItem, upsertMediaItem } from "./mediaStore.js";
-import { MAX_PICTURE_BYTES, MAX_VOICE_SECONDS } from "./mediaTypes.js";
+import {
+  AttachmentTooLargeError,
+  MAX_PICTURE_BYTES,
+  MAX_VOICE_SECONDS,
+  classifyAttachment,
+  shouldDownloadAttachment,
+} from "./mediaTypes.js";
 import { withTimeout } from "./timeout.js";
 
 export type MediaDownloader = (message: WAMessage) => Promise<Buffer>;
+export type AttachmentDownloadResult = { data: Buffer; mimeType: string };
+export type AttachmentDownloader = (maxBytes: number) => Promise<AttachmentDownloadResult>;
 
 // Baileys' download (and its re-upload request for expired media) has no timeout of its own.
 const DOWNLOAD_TIMEOUT_MS = 60_000;
@@ -19,12 +27,16 @@ function safeFileName(messageId: string): string {
   return messageId.replace(/[^A-Za-z0-9_-]/g, "_") || "media";
 }
 
-function extensionFor(mimeType: string): string {
+function extensionFor(mimeType: string, fileName?: string): string {
   const type = mimeType.split(";")[0]?.trim().toLowerCase() || "";
-  if (type === "image/jpeg") return "jpg";
+  if (type === "image/jpeg" || type === "image/jpg") return "jpg";
   if (type === "image/png") return "png";
   if (type === "image/webp") return "webp";
+  if (type === "image/gif") return "gif";
   if (type === "audio/ogg") return "ogg";
+  if (type === "application/pdf") return "pdf";
+  const ext = fileName ? path.extname(fileName.trim()).replace(/^\./, "").toLowerCase() : "";
+  if (ext && /^[a-z0-9]{1,8}$/.test(ext)) return ext;
   return "bin";
 }
 
@@ -79,6 +91,95 @@ export async function ingestMedia(
       messageId: normalized.messageId,
       chatJid: normalized.chatJid,
       kind: media.kind,
+      error: error.message,
+    });
+    return false;
+  }
+}
+
+// Records and downloads a message attachment (image or PDF). Returns true when ready to process.
+export async function ingestAttachment(
+  input: {
+    mediaId: string;
+    parentMessageId: string;
+    chatJid: string;
+    fileName: string;
+  },
+  download: AttachmentDownloader,
+  opts: { timeoutMs?: number; maxBytes?: number } = {},
+): Promise<boolean> {
+  if (!shouldDownloadAttachment(input.fileName)) return false;
+
+  const provisionalKind =
+    path.extname(input.fileName.trim()).toLowerCase() === ".pdf" ? "document" : "picture";
+  if (
+    !upsertMediaItem({
+      messageId: input.mediaId,
+      parentMessageId: input.parentMessageId,
+      chatJid: input.chatJid,
+      kind: provisionalKind,
+      status: "downloading",
+      mimeType: "",
+      fileName: input.fileName,
+    })
+  ) {
+    return false;
+  }
+
+  const maxBytes = opts.maxBytes ?? MAX_PICTURE_BYTES;
+  try {
+    const downloaded = await withTimeout(
+      download(maxBytes),
+      opts.timeoutMs ?? DOWNLOAD_TIMEOUT_MS,
+    );
+    if (downloaded.data.length > maxBytes) {
+      updateMediaItem(input.mediaId, { status: "skipped_too_large" });
+      return false;
+    }
+
+    const classified = classifyAttachment(downloaded.mimeType, input.fileName);
+    if (!classified) {
+      updateMediaItem(input.mediaId, {
+        kind: "document",
+        mimeType: downloaded.mimeType,
+        status: "done",
+        resultText: null,
+        error: null,
+      });
+      return false;
+    }
+
+    fs.mkdirSync(mediaDir(), { recursive: true });
+    const filePath = path.join(
+      mediaDir(),
+      `${safeFileName(input.mediaId)}.${extensionFor(classified.mimeType, input.fileName)}`,
+    );
+    fs.writeFileSync(filePath, downloaded.data);
+    updateMediaItem(input.mediaId, {
+      kind: classified.kind,
+      mimeType: classified.mimeType,
+      status: "pending",
+      filePath,
+    });
+    return true;
+  } catch (err) {
+    if (err instanceof AttachmentTooLargeError) {
+      updateMediaItem(input.mediaId, { status: "skipped_too_large", error: err.message });
+      return false;
+    }
+    const error = err instanceof Error ? err : new Error(String(err));
+    appLogger.warn("Attachment download failed", {
+      mediaId: input.mediaId,
+      parentMessageId: input.parentMessageId,
+      fileName: input.fileName,
+      error: error.message,
+    });
+    updateMediaItem(input.mediaId, { status: "unavailable", error: error.message });
+    recordEvent("warn", "media.download_failed", "Failed to download attachment", {
+      messageId: input.mediaId,
+      parentMessageId: input.parentMessageId,
+      chatJid: input.chatJid,
+      fileName: input.fileName,
       error: error.message,
     });
     return false;

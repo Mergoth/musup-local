@@ -73,3 +73,143 @@ test("applyMediaText fills media messages and marks sendable pictures", async ()
   assert.equal(out[2]?.text, "[voice note, not transcribed]");
   assert.equal(out[3]?.text, "hola");
 });
+
+test("applyMediaText appends image descriptions and PDF excerpts, keeps attachment names, and leaves docx or vision-off items as name only", async () => {
+  const fs = await import("fs");
+  const os = await import("os");
+  const path = await import("path");
+  const { applyMediaText } = await import("./mediaText.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "musup-att-media-"));
+  const imgFile = path.join(dir, "flyer.jpg");
+  const pdfFile = path.join(dir, "circular.pdf");
+  fs.writeFileSync(imgFile, "jpg");
+  fs.writeFileSync(pdfFile, "pdf");
+
+  const base = {
+    source: "ipasen" as const,
+    kind: "message" as const,
+    chatJid: "ipasen:enrollment:1001",
+    chatLabel: "Ana · CEIP Test (iPasen)",
+    fromMe: false,
+    timestamp: 1,
+    messageDateUtc: "",
+    messageType: "message",
+  };
+
+  const out = applyMediaText(
+    [
+      {
+        ...base,
+        messageId: "ipasen:msg:1",
+        text: "Os enviamos los documentos.\n📎 flyer.jpg, circular.pdf, notes.docx",
+      },
+      {
+        ...base,
+        messageId: "ipasen:msg:2",
+        text: "Solo imagen sin vision.\n📎 photo.jpg",
+      },
+    ],
+    new Map([
+      [
+        "ipasen:msg:1",
+        [
+          {
+            messageId: "ipasen:msg:1#att:0",
+            parentMessageId: "ipasen:msg:1",
+            chatJid: base.chatJid,
+            kind: "picture",
+            status: "done",
+            mimeType: "image/jpeg",
+            fileName: "flyer.jpg",
+            filePath: imgFile,
+            resultText: "Festival poster: Friday 18:00",
+            error: null,
+            attempts: 0,
+            createdAt: "",
+            updatedAt: "",
+          },
+          {
+            messageId: "ipasen:msg:1#att:1",
+            parentMessageId: "ipasen:msg:1",
+            chatJid: base.chatJid,
+            kind: "document",
+            status: "done",
+            mimeType: "application/pdf",
+            fileName: "circular.pdf",
+            filePath: pdfFile,
+            resultText: "Return signed slip by Thursday.",
+            error: null,
+            attempts: 0,
+            createdAt: "",
+            updatedAt: "",
+          },
+          {
+            messageId: "ipasen:msg:1#att:2",
+            parentMessageId: "ipasen:msg:1",
+            chatJid: base.chatJid,
+            kind: "document",
+            status: "done",
+            mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            fileName: "notes.docx",
+            filePath: null,
+            resultText: null,
+            error: null,
+            attempts: 0,
+            createdAt: "",
+            updatedAt: "",
+          },
+        ],
+      ],
+      [
+        "ipasen:msg:2",
+        [
+          {
+            messageId: "ipasen:msg:2#att:0",
+            parentMessageId: "ipasen:msg:2",
+            chatJid: base.chatJid,
+            kind: "picture",
+            status: "not_configured",
+            mimeType: "image/jpeg",
+            fileName: "photo.jpg",
+            filePath: imgFile,
+            resultText: null,
+            error: null,
+            attempts: 0,
+            createdAt: "",
+            updatedAt: "",
+          },
+        ],
+      ],
+    ]),
+  );
+
+  assert.equal(
+    out[0]?.text,
+    [
+      "Os enviamos los documentos.",
+      "📎 flyer.jpg, circular.pdf, notes.docx",
+      "[picture: flyer.jpg] Festival poster: Friday 18:00",
+      "[pdf: circular.pdf] Return signed slip by Thursday.",
+    ].join("\n"),
+  );
+  assert.deepEqual(out[0]?.sendableAttachments, [
+    {
+      mediaId: "ipasen:msg:1#att:0",
+      kind: "picture",
+      filePath: imgFile,
+      fileName: "flyer.jpg",
+      mimeType: "image/jpeg",
+    },
+    {
+      mediaId: "ipasen:msg:1#att:1",
+      kind: "document",
+      filePath: pdfFile,
+      fileName: "circular.pdf",
+      mimeType: "application/pdf",
+    },
+  ]);
+
+  // Vision disabled -> original text with name only, no sendable attachments
+  assert.equal(out[1]?.text, "Solo imagen sin vision.\n📎 photo.jpg");
+  assert.equal(out[1]?.sendableAttachments, undefined);
+});

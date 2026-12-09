@@ -229,6 +229,68 @@ export class IpasenAuthError extends Error {
   }
 }
 
+export type IpasenDownloadedAttachment = {
+  data: Buffer;
+  mimeType: string;
+  fileName?: string;
+};
+
+export class IpasenAttachmentTooLargeError extends Error {
+  readonly bytes: number;
+  readonly limit: number;
+
+  constructor(bytes: number, limit: number) {
+    super(`Attachment exceeds size limit (${bytes} > ${limit} bytes)`);
+    this.name = "IpasenAttachmentTooLargeError";
+    this.bytes = bytes;
+    this.limit = limit;
+  }
+}
+
+function parseContentDispositionFileName(header: string | null): string | undefined {
+  if (!header) return undefined;
+  const utf8Match = header.match(/filename\*\s*=\s*UTF-8''([^;\r\n]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim());
+    } catch {
+      return utf8Match[1].trim();
+    }
+  }
+  const plainMatch = header.match(/filename\s*=\s*(?:"([^"]+)"|([^;\r\n]+))/i);
+  const name = (plainMatch?.[1] || plainMatch?.[2] || "").trim();
+  return name || undefined;
+}
+
+async function readResponseBytes(res: Response, maxBytes?: number): Promise<Buffer> {
+  if (!res.body) {
+    const data = Buffer.from(await res.arrayBuffer());
+    if (maxBytes !== undefined && data.length > maxBytes) {
+      throw new IpasenAttachmentTooLargeError(data.length, maxBytes);
+    }
+    return data;
+  }
+
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const reader = res.body.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (maxBytes !== undefined && total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new IpasenAttachmentTooLargeError(total, maxBytes);
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
+}
+
 export function redactIpasenSecrets(input: string, secrets: Array<string | undefined> = []): string {
   let out = input;
   for (const secret of secrets) {
@@ -460,11 +522,7 @@ export class IpasenClient {
     throw new IpasenAuthError(status, `Login rejected (${status}): ${detail}`);
   }
 
-  async get<T = unknown>(
-    endpoint: string,
-    params?: Record<string, string | number | boolean | undefined | null>,
-    retry = true,
-  ): Promise<T> {
+  private async fetchAuthorized(url: string, retry = true): Promise<Response> {
     let token = this.store.load()?.accessToken;
     if (!token) {
       const result = await this.login();
@@ -477,15 +535,7 @@ export class IpasenClient {
       }
     }
 
-    const url = new URL(endpoint.replace(/^\/+/, ""), this.baseUrl);
-    if (params) {
-      for (const [key, value] of Object.entries(params)) {
-        if (value === undefined || value === null || value === "") continue;
-        url.searchParams.set(key, String(value));
-      }
-    }
-
-    const res = await this.fetchImpl(url.toString(), {
+    const res = await this.fetchImpl(url, {
       method: "GET",
       headers: {
         "Accept-Charset": "utf-8",
@@ -501,9 +551,28 @@ export class IpasenClient {
     }
 
     if (res.status === 401 && retry) {
+      await res.body?.cancel().catch(() => {});
       this.store.save({ accessToken: undefined });
-      return this.get<T>(endpoint, params, false);
+      return this.fetchAuthorized(url, false);
     }
+
+    return res;
+  }
+
+  async get<T = unknown>(
+    endpoint: string,
+    params?: Record<string, string | number | boolean | undefined | null>,
+    retry = true,
+  ): Promise<T> {
+    const url = new URL(endpoint.replace(/^\/+/, ""), this.baseUrl);
+    if (params) {
+      for (const [key, value] of Object.entries(params)) {
+        if (value === undefined || value === null || value === "") continue;
+        url.searchParams.set(key, String(value));
+      }
+    }
+
+    const res = await this.fetchAuthorized(url.toString(), retry);
 
     const text = await res.text();
     let body: Record<string, unknown>;
@@ -540,6 +609,51 @@ export class IpasenClient {
 
     const payload = "data" in body ? body.data : body;
     return cleanIpasenPayload(payload) as T;
+  }
+
+  async downloadAttachment(
+    attachmentUrl: string,
+    options: { maxBytes?: number } = {},
+  ): Promise<IpasenDownloadedAttachment> {
+    const url = new URL(attachmentUrl, this.baseUrl);
+    // The bearer token only ever goes to the iPasen API origin.
+    if (url.origin !== new URL(this.baseUrl).origin) {
+      throw new Error(`Attachment URL is not on the iPasen host: ${url.host}`);
+    }
+
+    const res = await this.fetchAuthorized(url.toString(), true);
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      const message = redactIpasenSecrets(
+        `attachment download: HTTP ${res.status}`,
+        this.getSecretsForRedaction(),
+      );
+      if (res.status === 401) {
+        this.store.save({ accessToken: undefined });
+        throw new IpasenAuthError(401, message);
+      }
+      throw new Error(message);
+    }
+
+    const maxBytes = options.maxBytes;
+    const rawLength = res.headers.get("content-length");
+    if (maxBytes !== undefined && rawLength !== null) {
+      const contentLength = Number(rawLength);
+      if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+        await res.body?.cancel().catch(() => {});
+        throw new IpasenAttachmentTooLargeError(contentLength, maxBytes);
+      }
+    }
+
+    const data = await readResponseBytes(res, maxBytes);
+    const mimeType = (res.headers.get("content-type") || "").split(";")[0]?.trim().toLowerCase() || "";
+    const fileName = parseContentDispositionFileName(res.headers.get("content-disposition"));
+
+    return {
+      data,
+      mimeType,
+      ...(fileName ? { fileName } : {}),
+    };
   }
 
   async getInfoSession(): Promise<{ sons: Array<Record<string, unknown>> }> {

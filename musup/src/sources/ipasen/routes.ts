@@ -1,5 +1,6 @@
 import type http from "http";
 import { recordEvent } from "../../db/database.js";
+import { enqueueMedia } from "../../media/mediaWorker.js";
 import { emitSourceItems } from "../registry.js";
 import { collectIpasenAccount, connectIpasenAccount, getIpasenSourceHealth } from "./collector.js";
 import {
@@ -161,6 +162,7 @@ export async function handleIpasenRoute(
         emit: (items) => {
           saved += emitSourceItems(items);
         },
+        onMediaReady: enqueueMedia,
       });
       sendJson(res, 200, {
         ok: true,

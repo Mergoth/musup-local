@@ -8,8 +8,9 @@ import type { NormalizedMessage } from "../normalize.js";
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "musup-test-"));
 const { initDatabase } = await import("../db/database.js");
-const { ingestMedia } = await import("./mediaIngest.js");
+const { ingestAttachment, ingestMedia } = await import("./mediaIngest.js");
 const { getMediaItem } = await import("./mediaStore.js");
+const { AttachmentTooLargeError } = await import("./mediaTypes.js");
 
 before(async () => {
   await initDatabase();
@@ -85,4 +86,35 @@ test("a crafted message id cannot write outside the media folder", async () => {
   const filePath = getMediaItem("../../escape")?.filePath;
   assert.ok(filePath);
   assert.equal(path.dirname(path.resolve(filePath!)), path.resolve(mediaDir()));
+});
+
+test("ingestAttachment stores images and PDFs, skips docx, and marks oversized attachments skipped_too_large", async () => {
+  const readyPdf = await ingestAttachment(
+    { mediaId: "ipasen:msg:1#att:0", parentMessageId: "ipasen:msg:1", chatJid: "ipasen:1", fileName: "circular.pdf" },
+    async () => ({ data: Buffer.from("%PDF-1.4"), mimeType: "application/pdf" }),
+  );
+  assert.equal(readyPdf, true);
+  const pdfItem = getMediaItem("ipasen:msg:1#att:0");
+  assert.equal(pdfItem?.kind, "document");
+  assert.equal(pdfItem?.parentMessageId, "ipasen:msg:1");
+  assert.equal(pdfItem?.fileName, "circular.pdf");
+  assert.equal(pdfItem?.status, "pending");
+  assert.ok(pdfItem?.filePath?.endsWith(".pdf"));
+
+  const readyDocx = await ingestAttachment(
+    { mediaId: "ipasen:msg:1#att:1", parentMessageId: "ipasen:msg:1", chatJid: "ipasen:1", fileName: "notes.docx" },
+    async () => assert.fail("docx must not be downloaded"),
+  );
+  assert.equal(readyDocx, false);
+  assert.equal(getMediaItem("ipasen:msg:1#att:1"), undefined);
+
+  const readyBig = await ingestAttachment(
+    { mediaId: "ipasen:msg:1#att:2", parentMessageId: "ipasen:msg:1", chatJid: "ipasen:1", fileName: "huge.jpg" },
+    async (maxBytes) => {
+      throw new AttachmentTooLargeError(maxBytes + 1, maxBytes);
+    },
+    { maxBytes: 100 },
+  );
+  assert.equal(readyBig, false);
+  assert.equal(getMediaItem("ipasen:msg:1#att:2")?.status, "skipped_too_large");
 });

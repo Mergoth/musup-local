@@ -1,3 +1,4 @@
+import path from "path";
 import type { WhatsappMessage } from "./types.js";
 
 export type SummaryPicture = {
@@ -19,9 +20,26 @@ export type StructuredSummaryChat = {
   // Facts the reader should know that ask nothing of them; never a repeat of an action item.
   notes: string[];
   pictures: SummaryPicture[];
+  documents?: SummaryPicture[];
 };
 
 export type SelectedPicture = SummaryPicture & { filePath: string };
+
+export type SelectedMedia =
+  | {
+      kind: "picture";
+      messageId: string;
+      caption: string;
+      filePath: string;
+    }
+  | {
+      kind: "document";
+      messageId: string;
+      caption: string;
+      filePath: string;
+      fileName: string;
+      mimeType: string;
+    };
 
 export type StructuredSummary = {
   // The verb between the requester and the action, e.g. "asks" / "просит".
@@ -114,15 +132,25 @@ export function parseStructuredSummary(raw: string): StructuredSummary {
   const rawChats = Array.isArray(root.chats) ? root.chats : [];
   const chats = rawChats
     .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
-    .map((item) => ({
-      chatJid: readString(item.chatJid) || undefined,
-      chatName: readString(item.chatName) || readString(item.chatLabel) || "Unknown chat",
-      actionItems: readActionItems(item.actionItems),
-      notes: readStringArray(item.notes),
-      pictures: readPictures(item.pictures),
-    }))
+    .map((item) => {
+      const documents = readPictures(item.documents);
+      return {
+        chatJid: readString(item.chatJid) || undefined,
+        chatName: readString(item.chatName) || readString(item.chatLabel) || "Unknown chat",
+        actionItems: readActionItems(item.actionItems),
+        notes: readStringArray(item.notes),
+        pictures: readPictures(item.pictures),
+        ...(documents.length > 0 ? { documents } : {}),
+      };
+    })
     // A chat with nothing for the reader is not posted at all.
-    .filter((chat) => chat.actionItems.length > 0 || chat.notes.length > 0 || chat.pictures.length > 0);
+    .filter(
+      (chat) =>
+        chat.actionItems.length > 0 ||
+        chat.notes.length > 0 ||
+        chat.pictures.length > 0 ||
+        (chat.documents?.length ?? 0) > 0,
+    );
 
   return {
     askedText: readLabel(root.askedText) || "asks",
@@ -158,25 +186,81 @@ export function renderStructuredSummary(summary: StructuredSummary): string {
     .join("\n\n");
 }
 
+function matchesChat(chat: StructuredSummaryChat, message: WhatsappMessage): boolean {
+  return chat.chatJid ? message.chatJid === chat.chatJid : message.chatLabel === chat.chatName;
+}
+
+// The model may only pick real, still-stored pictures or PDF documents from the chat it is summarising.
+export function selectMedia(
+  chat: StructuredSummaryChat,
+  sendable: Map<string, WhatsappMessage>,
+): SelectedMedia[] {
+  const byMediaId = new Map<
+    string,
+    {
+      kind: "picture" | "document";
+      filePath: string;
+      fileName?: string;
+      mimeType?: string;
+    }
+  >();
+
+  for (const message of sendable.values()) {
+    if (!matchesChat(chat, message)) continue;
+    if (message.sendablePicture && message.pictureFilePath) {
+      byMediaId.set(message.messageId, {
+        kind: "picture",
+        filePath: message.pictureFilePath,
+      });
+    }
+    for (const att of message.sendableAttachments ?? []) {
+      byMediaId.set(att.mediaId, {
+        kind: att.kind,
+        filePath: att.filePath,
+        fileName: att.fileName,
+        mimeType: att.mimeType,
+      });
+    }
+  }
+
+  const selected: SelectedMedia[] = [];
+  const seen = new Set<string>();
+  const refs = [...chat.pictures, ...(chat.documents ?? [])];
+
+  for (const ref of refs) {
+    if (seen.has(ref.messageId)) continue;
+    const entry = byMediaId.get(ref.messageId);
+    if (!entry) continue;
+
+    seen.add(ref.messageId);
+    if (entry.kind === "document") {
+      selected.push({
+        kind: "document",
+        messageId: ref.messageId,
+        caption: ref.caption,
+        filePath: entry.filePath,
+        fileName: entry.fileName || path.basename(entry.filePath),
+        mimeType: entry.mimeType || "application/pdf",
+      });
+    } else {
+      selected.push({
+        kind: "picture",
+        messageId: ref.messageId,
+        caption: ref.caption,
+        filePath: entry.filePath,
+      });
+    }
+  }
+
+  return selected;
+}
+
 // The model may only pick real, still-stored pictures from the chat it is summarising.
 export function selectPictures(
   chat: StructuredSummaryChat,
   sendable: Map<string, WhatsappMessage>,
 ): SelectedPicture[] {
-  const selected: SelectedPicture[] = [];
-  const seen = new Set<string>();
-
-  for (const picture of chat.pictures) {
-    const message = sendable.get(picture.messageId);
-    if (!message?.sendablePicture || !message.pictureFilePath || seen.has(picture.messageId)) continue;
-    const sameChat = chat.chatJid
-      ? message.chatJid === chat.chatJid
-      : message.chatLabel === chat.chatName;
-    if (!sameChat) continue;
-
-    seen.add(picture.messageId);
-    selected.push({ ...picture, filePath: message.pictureFilePath });
-  }
-
-  return selected;
+  return selectMedia(chat, sendable)
+    .filter((item): item is Extract<SelectedMedia, { kind: "picture" }> => item.kind === "picture")
+    .map(({ messageId, caption, filePath }) => ({ messageId, caption, filePath }));
 }

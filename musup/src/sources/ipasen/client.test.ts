@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   IPASEN_USER_AGENT,
+  IpasenAttachmentTooLargeError,
   IpasenAuthError,
   IpasenClient,
   IpasenTwoFactorRequiredError,
@@ -351,4 +352,125 @@ test("readMessage and mergeMessageCopies ignore null or empty enrollments", asyn
     { id: 200, enrollment: "   ", subject: "Aviso", body_message: "<p>Hola</p>", isread: false },
   ]);
   assert.deepEqual(merged[0]!.enrollments, []);
+});
+
+test("downloadAttachment sends bearer token and user-agent, retries once on 401, and returns bytes and mime type", async () => {
+  const { store, getState } = memoryStore({
+    username: "parent1",
+    password: "secret-password",
+    accessToken: "expired-token",
+  });
+
+  const payload = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]);
+  const calls: Array<{ method: string; url: string; headers: Record<string, string> }> = [];
+  let downloadAttempts = 0;
+
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method || "GET").toUpperCase();
+    const headers: Record<string, string> = {};
+    if (init?.headers) {
+      new Headers(init.headers).forEach((value, key) => {
+        headers[key.toLowerCase()] = value;
+      });
+    }
+    calls.push({ method, url, headers });
+
+    if (url.endsWith("/security/oauth/token")) {
+      return new Response(JSON.stringify({ access_token: "fresh-token", token_type: "bearer" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    downloadAttempts += 1;
+    if (downloadAttempts === 1) {
+      return new Response("Unauthorized", { status: 401 });
+    }
+
+    return new Response(new Uint8Array(payload), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/pdf; charset=binary",
+        "Content-Disposition": 'attachment; filename="circular.pdf"',
+        "token-renew": "rotated-token",
+      },
+    });
+  };
+
+  const client = new IpasenClient({ store, fetchImpl });
+  const targetUrl =
+    "https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men?code=1124";
+  const result = await client.downloadAttachment(targetUrl);
+
+  assert.deepEqual(result.data, payload);
+  assert.equal(result.mimeType, "application/pdf");
+  assert.equal(result.fileName, "circular.pdf");
+  assert.equal(getState().accessToken, "rotated-token");
+
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0]!.method, "GET");
+  assert.equal(calls[0]!.url, targetUrl);
+  assert.equal(calls[0]!.headers["authorization"], "Bearer expired-token");
+  assert.equal(calls[0]!.headers["user-agent"], IPASEN_USER_AGENT);
+  assert.equal(calls[1]!.method, "POST");
+  assert.match(calls[1]!.url, /security\/oauth\/token$/);
+  assert.equal(calls[2]!.method, "GET");
+  assert.equal(calls[2]!.headers["authorization"], "Bearer fresh-token");
+  assert.equal(calls[2]!.headers["user-agent"], IPASEN_USER_AGENT);
+});
+
+test("downloadAttachment enforces maxBytes from Content-Length and streamed body", async () => {
+  const { store } = memoryStore({
+    username: "parent1",
+    password: "pw",
+    accessToken: "tok",
+  });
+
+  const oversizedHeaderFetch: typeof fetch = async () =>
+    new Response(new Uint8Array(Buffer.alloc(200)), {
+      status: 200,
+      headers: { "Content-Type": "image/jpeg", "Content-Length": "200" },
+    });
+  const client1 = new IpasenClient({ store, fetchImpl: oversizedHeaderFetch });
+  await assert.rejects(
+    () => client1.downloadAttachment("https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men?code=1", { maxBytes: 100 }),
+    IpasenAttachmentTooLargeError,
+  );
+
+  const oversizedStreamFetch: typeof fetch = async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(60));
+        controller.enqueue(new Uint8Array(60));
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "image/png" },
+    });
+  };
+  const client2 = new IpasenClient({ store, fetchImpl: oversizedStreamFetch });
+  await assert.rejects(
+    () => client2.downloadAttachment("https://seneca.juntadeandalucia.es/api/public/mensajeria/descarga-adj-men?code=2", { maxBytes: 100 }),
+    IpasenAttachmentTooLargeError,
+  );
+});
+
+test("downloadAttachment refuses to send the token to another host", async () => {
+  let calls = 0;
+  const client = new IpasenClient({
+    store: {
+      load: () => ({ username: "u", password: "p", accessToken: "tok" }),
+      save: () => {},
+    },
+    baseUrl: "https://seneca.example/api/public/",
+    fetchImpl: (async () => {
+      calls += 1;
+      return new Response("x");
+    }) as typeof fetch,
+  });
+  await assert.rejects(() => client.downloadAttachment("https://evil.example/file.pdf"), /not on the iPasen host/);
+  assert.equal(calls, 0);
 });

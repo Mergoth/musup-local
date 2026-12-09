@@ -3,7 +3,10 @@ export type WhatsappDeliveryResult = {
   messageId?: string;
 };
 
-export type WhatsappDeliveryPayload = { text: string } | { image: Buffer; caption: string };
+export type WhatsappDeliveryPayload =
+  | { text: string }
+  | { image: Buffer; caption: string }
+  | { document: Buffer; mimetype: string; fileName: string; caption?: string };
 
 export type WhatsappDeliveryHandler = (
   jid: string,
@@ -46,6 +49,28 @@ export async function sendWhatsappImage(
   }
 
   return handler(jid, { image, caption });
+}
+
+export async function sendWhatsappDocument(
+  jid: string,
+  document: Buffer,
+  fileName: string,
+  mimetype: string,
+  caption?: string,
+): Promise<WhatsappDeliveryResult> {
+  if (!handler) {
+    throw new Error("WhatsApp delivery is not ready yet");
+  }
+  if (!jid) {
+    throw new Error("WhatsApp delivery target is not configured");
+  }
+
+  return handler(jid, {
+    document,
+    mimetype: mimetype || "application/pdf",
+    fileName: fileName.trim() || "document.pdf",
+    ...(caption ? { caption } : {}),
+  });
 }
 
 export function telegramHtmlToWhatsappText(text: string): string {

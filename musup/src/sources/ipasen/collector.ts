@@ -8,6 +8,7 @@ import {
 } from "../../db/database.js";
 import type { Source, SourceEmit, SourceHealth, SourceItem } from "../types.js";
 import {
+  IpasenAttachmentTooLargeError,
   IpasenAuthError,
   IpasenClient,
   IpasenTwoFactorRequiredError,
@@ -18,6 +19,13 @@ import {
   type IpasenActivityGrade,
   type IpasenTermGradePeriod,
 } from "./client.js";
+import { ingestAttachment } from "../../media/mediaIngest.js";
+import {
+  AttachmentTooLargeError,
+  MAX_PICTURE_BYTES,
+  attachmentMediaId,
+} from "../../media/mediaTypes.js";
+import { enqueueMedia } from "../../media/mediaWorker.js";
 import {
   getIpasenAccount,
   listIpasenAccounts,
@@ -198,9 +206,44 @@ export async function connectIpasenAccount(
   }
 }
 
+async function downloadMessageAttachments(
+  client: IpasenClient,
+  item: SourceItem,
+  onMediaReady?: (mediaId: string) => void,
+): Promise<void> {
+  const attachments = item.attachments;
+  if (!attachments || attachments.length === 0) return;
+
+  for (let i = 0; i < attachments.length; i += 1) {
+    const attachment = attachments[i]!;
+    if (!attachment.url) continue;
+    const mediaId = attachmentMediaId(item.id, i);
+    const ready = await ingestAttachment(
+      {
+        mediaId,
+        parentMessageId: item.id,
+        chatJid: item.threadId,
+        fileName: attachment.name,
+      },
+      async (maxBytes) => {
+        try {
+          return await client.downloadAttachment(attachment.url!, { maxBytes });
+        } catch (err) {
+          if (err instanceof IpasenAttachmentTooLargeError) {
+            throw new AttachmentTooLargeError(err.bytes, err.limit);
+          }
+          throw err;
+        }
+      },
+      { maxBytes: MAX_PICTURE_BYTES },
+    );
+    if (ready && onMediaReady) onMediaReady(mediaId);
+  }
+}
+
 export async function collectIpasenAccount(
   account: IpasenAccountConfig,
-  options: { now?: Date; emit?: SourceEmit } = {},
+  options: { now?: Date; emit?: SourceEmit; onMediaReady?: (mediaId: string) => void } = {},
 ): Promise<SourceItem[]> {
   if (!account.enabled) return [];
 
@@ -722,6 +765,11 @@ export async function collectIpasenAccount(
     }
     markManySourceSeen(SOURCE_ID, pendingSeen);
 
+    for (const item of items) {
+      if (item.kind !== "message" || !item.attachments || item.attachments.length === 0) continue;
+      await downloadMessageAttachments(client, item, options.onMediaReady);
+    }
+
     updateIpasenAccountState(account.id, {
       status: "ok",
       statusDetail: "Connected",
@@ -797,7 +845,7 @@ export const ipasenSource: Source = {
   async collect(emit) {
     const accounts = listIpasenAccounts().filter((a) => a.enabled);
     for (const account of accounts) {
-      await collectIpasenAccount(account, { emit });
+      await collectIpasenAccount(account, { emit, onMediaReady: enqueueMedia });
     }
   },
   health: getIpasenSourceHealth,

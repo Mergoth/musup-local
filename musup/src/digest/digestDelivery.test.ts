@@ -8,8 +8,9 @@ import type { StructuredSummary } from "./structuredSummary.js";
 import type { WhatsappMessage } from "./types.js";
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "musup-test-"));
-const { initDatabase, listEvents } = await import("../db/database.js");
+const { initDatabase, listEvents, updateSettings } = await import("../db/database.js");
 const { deliverDigest } = await import("./digestDelivery.js");
+const { sendTelegramDocument } = await import("./telegramClient.js");
 
 before(async () => {
   await initDatabase();
@@ -179,4 +180,183 @@ test("a failed chat with a valid jid is resolved normally", async () => {
   const { target } = recorder("telegram", (text) => text.startsWith("<b>2B</b>"));
   const result = await deliverDigest(summary, messages, [target], readFile);
   assert.equal(result.unresolvedFailure, false);
+});
+
+test("images are sent as photos and PDFs as documents", async () => {
+  const log: string[] = [];
+  const target: DeliveryTarget = {
+    name: "telegram",
+    sendText: async (text) => {
+      log.push(`text:${text.split("\n")[0]}`);
+    },
+    sendPhoto: async (_photo, caption) => {
+      log.push(`photo:${caption}`);
+    },
+    sendDocument: async (_doc, fileName, mimeType, caption) => {
+      log.push(`doc:${fileName}:${mimeType}:${caption}`);
+    },
+  };
+
+  const ipasenMsg: WhatsappMessage = {
+    source: "ipasen",
+    kind: "message",
+    messageId: "ipasen:msg:10",
+    chatJid: "ipasen:enrollment:1001",
+    chatLabel: "Ana · CEIP Test (iPasen)",
+    fromMe: false,
+    timestamp: 1,
+    messageDateUtc: "",
+    messageType: "message",
+    text: "Excursión\n📎 flyer.jpg, circular.pdf",
+    sendableAttachments: [
+      {
+        mediaId: "ipasen:msg:10#att:0",
+        kind: "picture",
+        filePath: "/m/flyer.jpg",
+        fileName: "flyer.jpg",
+        mimeType: "image/jpeg",
+      },
+      {
+        mediaId: "ipasen:msg:10#att:1",
+        kind: "document",
+        filePath: "/m/circular.pdf",
+        fileName: "circular.pdf",
+        mimeType: "application/pdf",
+      },
+    ],
+  };
+
+  const attSummary: StructuredSummary = {
+    askedText: "asks",
+    emptySummaryText: "Nothing new",
+    chats: [
+      {
+        chatJid: "ipasen:enrollment:1001",
+        chatName: "Ana · CEIP Test (iPasen)",
+        actionItems: [{ requestedBy: "School", audience: "", action: "Sign excursion slip" }],
+        notes: [],
+        pictures: [{ messageId: "ipasen:msg:10#att:0", caption: "Trip flyer" }],
+        documents: [{ messageId: "ipasen:msg:10#att:1", caption: "Permission slip" }],
+      },
+    ],
+  };
+
+  const result = await deliverDigest(attSummary, [ipasenMsg], [target], readFile);
+  assert.deepEqual(log, [
+    "text:<b>Ana · CEIP Test (iPasen)</b>",
+    "photo:Trip flyer",
+    "doc:circular.pdf:application/pdf:Permission slip",
+  ]);
+  assert.equal(result.deliveredChats, 1);
+  assert.equal(result.failedChatJids.size, 0);
+  assert.deepEqual(result.sentPictures, [{ messageId: "ipasen:msg:10#att:0", caption: "Trip flyer" }]);
+  assert.deepEqual(result.sentDocuments, [{ messageId: "ipasen:msg:10#att:1", caption: "Permission slip" }]);
+});
+
+test("a failed document send is logged without failing the digest, and targets without sendDocument fall back to name only", async () => {
+  const log: string[] = [];
+  const failingDocTarget: DeliveryTarget = {
+    name: "telegram",
+    sendText: async (text) => {
+      log.push(`tg-text:${text.split("\n")[0]}`);
+    },
+    sendPhoto: async () => {},
+    sendDocument: async () => {
+      throw new Error("telegram doc rejected");
+    },
+  };
+  const textOnlyDocTarget: DeliveryTarget = {
+    name: "no-doc-target",
+    sendText: async (text) => {
+      log.push(`nodoc-text:${text.split("\n")[0]}`);
+    },
+    sendPhoto: async () => {},
+  };
+
+  const ipasenMsg: WhatsappMessage = {
+    source: "ipasen",
+    kind: "message",
+    messageId: "ipasen:msg:11",
+    chatJid: "ipasen:enrollment:1001",
+    chatLabel: "Ana · CEIP Test (iPasen)",
+    fromMe: false,
+    timestamp: 1,
+    messageDateUtc: "",
+    messageType: "message",
+    text: "Circular\n📎 circular.pdf",
+    sendableAttachments: [
+      {
+        mediaId: "ipasen:msg:11#att:0",
+        kind: "document",
+        filePath: "/m/circular.pdf",
+        fileName: "circular.pdf",
+        mimeType: "application/pdf",
+      },
+    ],
+  };
+
+  const docSummary: StructuredSummary = {
+    askedText: "asks",
+    emptySummaryText: "Nothing new",
+    chats: [
+      {
+        chatJid: "ipasen:enrollment:1001",
+        chatName: "Ana · CEIP Test (iPasen)",
+        actionItems: [],
+        notes: ["Circular attached (circular.pdf)"],
+        pictures: [],
+        documents: [{ messageId: "ipasen:msg:11#att:0", caption: "Circular" }],
+      },
+    ],
+  };
+
+  const result = await deliverDigest(
+    docSummary,
+    [ipasenMsg],
+    [failingDocTarget, textOnlyDocTarget],
+    readFile,
+  );
+  assert.deepEqual(log, [
+    "tg-text:<b>Ana · CEIP Test (iPasen)</b>",
+    "nodoc-text:<b>Ana · CEIP Test (iPasen)</b>",
+  ]);
+  assert.equal(result.deliveredChats, 1);
+  assert.equal(result.failedChatJids.size, 0);
+  assert.deepEqual(result.sentDocuments, []);
+  const event = listEvents(10).find((e) => e.type === "digest.document_delivery_failed");
+  assert.ok(event);
+  assert.equal(event.level, "warn");
+});
+
+test("sendTelegramDocument posts multipart document and HTML caption to Telegram sendDocument", async () => {
+  updateSettings({ telegramBotToken: "bot-token-1", telegramChatIds: ["chat-42"] });
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = "";
+  let capturedForm: FormData | undefined;
+  globalThis.fetch = (async (input, init) => {
+    capturedUrl = String(input);
+    capturedForm = init?.body as FormData;
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    await sendTelegramDocument(
+      Buffer.from("%PDF-1.4"),
+      "autorizacion.pdf",
+      "application/pdf",
+      "Firmar <antes> del viernes",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(capturedUrl, "https://api.telegram.org/botbot-token-1/sendDocument");
+  assert.ok(capturedForm);
+  assert.equal(capturedForm.get("chat_id"), "chat-42");
+  assert.equal(capturedForm.get("caption"), "Firmar &lt;antes&gt; del viernes");
+  assert.equal(capturedForm.get("parse_mode"), "HTML");
+  const file = capturedForm.get("document") as File;
+  assert.equal(file.name, "autorizacion.pdf");
+  assert.equal(file.type, "application/pdf");
+  assert.equal(await file.text(), "%PDF-1.4");
 });

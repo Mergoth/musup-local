@@ -18,6 +18,12 @@ export type FakeApiCall = {
   body: string;
 };
 
+export type FakeAttachmentPayload = {
+  data: Buffer;
+  mimeType: string;
+  fileName?: string;
+};
+
 export function formatSpanishDate(date: Date): string {
   const d = String(date.getUTCDate()).padStart(2, "0");
   const m = String(date.getUTCMonth() + 1).padStart(2, "0");
@@ -58,6 +64,8 @@ export class FakeIpasenApi {
   pendingSignatures: Array<Record<string, unknown>>;
   agendaEvents: Array<Record<string, unknown>>;
   infoSessionSons: Array<Record<string, unknown>>;
+  attachmentsByCode: Record<string, FakeAttachmentPayload> = {};
+  attachmentsByUrl: Record<string, FakeAttachmentPayload> = {};
 
   constructor(today = new Date()) {
     this.today = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
@@ -419,7 +427,7 @@ export class FakeIpasenApi {
     rawUrl: string,
     headers: Record<string, string>,
     body: string,
-  ): { status: number; headers?: Record<string, string>; body: unknown } {
+  ): { status: number; headers?: Record<string, string>; body: unknown; rawBody?: Buffer } {
     const parsed = new URL(rawUrl);
     const marker = "/api/public/";
     const markerIndex = parsed.pathname.indexOf(marker);
@@ -536,6 +544,27 @@ export class FakeIpasenApi {
     const extraHeaders: Record<string, string> = {};
     if (this.renewTokenOnGet) {
       extraHeaders["token-renew"] = this.renewTokenOnGet;
+    }
+
+    const attachment =
+      this.attachmentsByUrl[rawUrl] ??
+      (apiPath === "mensajeria/descarga-adj-men" && params.code
+        ? this.attachmentsByCode[params.code]
+        : undefined);
+    if (attachment) {
+      return {
+        status: 200,
+        headers: {
+          ...extraHeaders,
+          "Content-Type": attachment.mimeType,
+          "Content-Length": String(attachment.data.length),
+          ...(attachment.fileName
+            ? { "Content-Disposition": `attachment; filename="${attachment.fileName}"` }
+            : {}),
+        },
+        body: undefined,
+        rawBody: attachment.data,
+      };
     }
 
     const data = this.routeGet(apiPath, params);
@@ -677,6 +706,12 @@ export class FakeIpasenApi {
       }
 
       const result = this.handleRequest(method, url, headers, body);
+      if (result.rawBody !== undefined) {
+        return new Response(new Uint8Array(result.rawBody), {
+          status: result.status,
+          headers: result.headers,
+        });
+      }
       return new Response(JSON.stringify(result.body), {
         status: result.status,
         headers: {
@@ -706,6 +741,11 @@ export class FakeIpasenApi {
           }
           const body = Buffer.concat(chunks).toString("utf8");
           const result = this.handleRequest(method, url, headers, body);
+          if (result.rawBody !== undefined) {
+            res.writeHead(result.status, result.headers);
+            res.end(result.rawBody);
+            return;
+          }
           const json = JSON.stringify(result.body);
           res.writeHead(result.status, {
             "Content-Type": "application/json",

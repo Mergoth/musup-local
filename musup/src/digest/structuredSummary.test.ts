@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseStructuredSummary, renderStructuredSummary, selectPictures } from "./structuredSummary.js";
+import {
+  parseStructuredSummary,
+  renderStructuredSummary,
+  selectMedia,
+  selectPictures,
+} from "./structuredSummary.js";
 import type { WhatsappMessage } from "./types.js";
 
 test("parses pictures and drops entries without a messageId", () => {
@@ -125,4 +130,73 @@ test("readLabel rules via parseStructuredSummary", () => {
   assert.equal(parsed.chats[0]?.actionItems[1]?.audience, "только 4B");
   assert.equal(parsed.chats[0]?.actionItems[2]?.requestedBy, "Doctor");
   assert.equal(parsed.chats[0]?.actionItems[2]?.audience, "group A");
+});
+
+test("parseStructuredSummary parses documents and selectMedia routes images and PDFs by stored kind", () => {
+  const parsed = parseStructuredSummary(
+    JSON.stringify({
+      chats: [
+        {
+          chatJid: "ipasen:enrollment:1001",
+          chatName: "Ana · CEIP Test (iPasen)",
+          actionItems: [],
+          notes: [],
+          pictures: [{ messageId: "ipasen:msg:1#att:0", caption: "Poster" }],
+          documents: [
+            { messageId: "ipasen:msg:1#att:1", caption: "Slip" },
+            { messageId: "ipasen:msg:1#att:0", caption: "Duplicate ignored" },
+          ],
+        },
+      ],
+    }),
+  );
+  assert.equal(parsed.chats.length, 1);
+  assert.deepEqual(parsed.chats[0]?.documents, [
+    { messageId: "ipasen:msg:1#att:1", caption: "Slip" },
+    { messageId: "ipasen:msg:1#att:0", caption: "Duplicate ignored" },
+  ]);
+
+  const sendable = new Map<string, WhatsappMessage>([
+    [
+      "ipasen:msg:1",
+      {
+        messageId: "ipasen:msg:1",
+        chatJid: "ipasen:enrollment:1001",
+        chatLabel: "Ana · CEIP Test (iPasen)",
+        fromMe: false,
+        timestamp: 1,
+        messageDateUtc: "",
+        messageType: "message",
+        text: "",
+        sendableAttachments: [
+          {
+            mediaId: "ipasen:msg:1#att:0",
+            kind: "picture",
+            filePath: "/media/p.jpg",
+            fileName: "poster.jpg",
+            mimeType: "image/jpeg",
+          },
+          {
+            mediaId: "ipasen:msg:1#att:1",
+            kind: "document",
+            filePath: "/media/s.pdf",
+            fileName: "slip.pdf",
+            mimeType: "application/pdf",
+          },
+        ],
+      },
+    ],
+  ]);
+
+  assert.deepEqual(selectMedia(parsed.chats[0]!, sendable), [
+    { kind: "picture", messageId: "ipasen:msg:1#att:0", caption: "Poster", filePath: "/media/p.jpg" },
+    {
+      kind: "document",
+      messageId: "ipasen:msg:1#att:1",
+      caption: "Slip",
+      filePath: "/media/s.pdf",
+      fileName: "slip.pdf",
+      mimeType: "application/pdf",
+    },
+  ]);
 });
