@@ -107,7 +107,7 @@ function recordIpasenSyncRun(stats: SourceSyncStats, accountId?: string): void {
   );
 }
 
-function formatGradeValue(row: IpasenActivityGrade): string {
+export function formatGradeValue(row: IpasenActivityGrade): string {
   const criteriaValues = row.criteriaGrades.map((c) => String(c.grade));
   if (row.grade !== undefined && row.grade !== null && String(row.grade) !== "") {
     if (criteriaValues.length > 0) {

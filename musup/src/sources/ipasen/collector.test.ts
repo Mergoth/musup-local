@@ -310,11 +310,14 @@ test("digest sends only messages/notices to LLM, renders deterministic items exa
   assert.doesNotMatch(promptsSent[0]!, /Excursión al museo/);
   assert.doesNotMatch(promptsSent[0]!, /Autorización fotos/);
 
-  // Delivered blocks include LLM output and filtered, localised upcoming deterministic items (no raw grades)
+  // Delivered blocks include LLM output, one per-child grade summary line, and localised upcoming deterministic items
   const allDelivered = deliveredBlocks.join("\n\n");
   assert.match(allDelivered, /Review unit 1 for Friday/);
   assert.doesNotMatch(allDelivered, /Speaking: 10/);
-  assert.doesNotMatch(allDelivered, /1ª Evaluación: Inglés 9/);
+  assert.match(
+    allDelivered,
+    /📊 Ana: 4 новые оценки: Inglés 10, Piano 9; 1ª Evaluación — Inglés 9, Matemáticas 8/,
+  );
   assert.match(allDelivered, /Unit 2 Exam/);
   assert.match(allDelivered, /Пропуск .*Lengua/);
   assert.match(allDelivered, /Festivo local/);
@@ -334,7 +337,7 @@ test("digest sends only messages/notices to LLM, renders deterministic items exa
   assert.equal(secondDigest.status, "no_messages");
   assert.equal(promptsSent.length, 0);
 
-  // Now change ONLY a grade -> grades-only digest makes ZERO LLM calls and omits raw grades!
+  // Now change ONLY a grade -> grades-only digest makes ZERO LLM calls and delivers the summary line!
   const englishActivities = (
     fakeApi.activityGradesByEnrollment[FAKE_ANA_SCHOOL]![0]!.subjects as any[]
   )[0].activities;
@@ -350,7 +353,8 @@ test("digest sends only messages/notices to LLM, renders deterministic items exa
   });
   assert.equal(gradesOnly.status, "ok");
   assert.equal(promptsSent.length, 0);
-  assert.equal(deliveredBlocks.length, 0);
+  assert.equal(deliveredBlocks.length, 1);
+  assert.match(deliveredBlocks[0]!, /📊 Ana: 1 новая оценка: Inglés 10→7/);
 });
 
 test("failed delivery leaves iPasen items unprocessed for retry on next digest", async () => {
@@ -656,6 +660,7 @@ test("digest with two parent accounts delivers each shared item once and each pa
 
   const delivered = deliveredBlocks.join("\n\n");
   assert.equal((delivered.match(/Speaking: 10/g) ?? []).length, 0);
+  assert.equal((delivered.match(/📊 Ana: 4 новые оценки/g) ?? []).length, 1);
   assert.equal((delivered.match(/Unit 2 Exam/g) ?? []).length, 1);
   assert.equal((delivered.match(/Festivo local/g) ?? []).length, 1);
   assert.equal((delivered.match(/Excursión al museo/g) ?? []).length, 1);
