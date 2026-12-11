@@ -91,10 +91,16 @@ curl -b jar -X POST http://localhost:8787/jobs/whatsapp-summary
 Séneca (`seneca.juntadeandalucia.es`) does not answer some cloud IP ranges, e.g. Oracle Cloud in France: connections just time out. Set `IPASEN_PROXY_URL` in `.env` to an HTTP proxy that can reach it; only iPasen traffic (login, API, attachment downloads) goes through it, while WhatsApp, the LLM and Telegram stay direct. Leave it unset to connect directly.
 
 ```bash
-IPASEN_PROXY_URL=http://host.docker.internal:3128
+IPASEN_PROXY_URL=http://<proxy-host>:3128
 ```
 
-One way to get such a proxy without opening anything to the internet: run a small CONNECT proxy (e.g. tinyproxy) on a machine at home, bound to its loopback, and keep a reverse SSH tunnel (`autossh -R 172.17.0.1:3128:127.0.0.1:3128`) from that machine to the VM, with a dedicated key that may only forward that port. `compose.prod.yml` maps `host.docker.internal` to the VM's Docker bridge (`172.17.0.1`), so the container reaches the tunnel there; the VM's sshd needs `GatewayPorts clientspecified` for that user and its firewall must accept the port from Docker networks only. [`scripts/nas/ipasen-relay/`](scripts/nas/ipasen-relay/) has the compose files for the home side and a setup script for the VM side.
+One way to get such a proxy without opening anything to the internet: put the VM and a machine at home (e.g. a Synology NAS) on the same [Tailscale](https://tailscale.com/) tailnet and run an HTTP proxy at home that accepts connections only from the Tailscale range (`100.64.0.0/10`).
+
+- **Home side (Synology):** install the *Tailscale* package and log in, then install the *Proxy Server* package, enable it on port 3128 with no authentication, and restrict its allowed clients to `100.64.0.0/10`. Do not forward the port on the router.
+- **VM side:** install Tailscale (`curl -fsSL https://tailscale.com/install.sh | sudo sh`, then `sudo tailscale up --accept-dns=false`). Containers reach the tailnet through the VM's routing, so no extra Docker setup is needed.
+- Set `IPASEN_PROXY_URL=http://<home Tailscale IP>:3128` in the `.env` that `deploy.sh` uploads (a repo-root `.env` overwrites the one on the VM).
+
+Check from the VM: `curl -x http://<home Tailscale IP>:3128 https://ifconfig.me` should print the home IP, and `curl -x ... -o /dev/null -w '%{http_code}' https://seneca.juntadeandalucia.es/` should print an HTTP status (e.g. 307).
 
 </details>
 
