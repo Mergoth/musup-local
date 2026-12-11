@@ -84,6 +84,7 @@ export type AuthSession = {
 
 const dbFile = path.join(config.dataDir, "musup.db");
 let db: Database | undefined;
+let dbReadOnly = false;
 
 function sqlJsWasmPath(file: string): string {
   const currentFile = fileURLToPath(import.meta.url);
@@ -92,6 +93,7 @@ function sqlJsWasmPath(file: string): string {
 
 export function saveDb(): void {
   if (!db) throw new Error("Database is not initialized");
+  if (dbReadOnly) throw new Error("Database was opened read-only");
   fs.mkdirSync(path.dirname(dbFile), { recursive: true });
   fs.writeFileSync(dbFile, Buffer.from(db.export()));
 }
@@ -210,8 +212,18 @@ function validateDigestTimezone(timeZone: string): void {
   }
 }
 
-export async function initDatabase(): Promise<void> {
+export async function initDatabase(options: { readOnly?: boolean } = {}): Promise<void> {
   const SQL = await initSqlJs({ locateFile: sqlJsWasmPath });
+  if (options.readOnly) {
+    if (!fs.existsSync(dbFile)) {
+      throw new Error(`Database file not found: ${dbFile}`);
+    }
+    db = new SQL.Database(fs.readFileSync(dbFile));
+    dbReadOnly = true;
+    return;
+  }
+
+  dbReadOnly = false;
   const existing = fs.existsSync(dbFile) ? fs.readFileSync(dbFile) : undefined;
   db = existing ? new SQL.Database(existing) : new SQL.Database();
 

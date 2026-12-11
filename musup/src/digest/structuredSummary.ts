@@ -364,7 +364,10 @@ export function sortSummaryByDeadline(
       .map((note, idx) => ({
         note,
         idx,
-        key: extractSortDate(note.date, note.text, referenceDate) ?? NO_DATE_SENTINEL,
+        // Grade summary lines contain decimal scores (e.g. 8.6, 5.3), not DD.MM dates.
+        key: note.text.startsWith("📊")
+          ? NO_DATE_SENTINEL
+          : extractSortDate(note.date, note.text, referenceDate) ?? NO_DATE_SENTINEL,
       }))
       .sort((a, b) => a.key.localeCompare(b.key) || a.idx - b.idx);
 
@@ -474,7 +477,7 @@ function renderActionItem(item: ActionItem, askedText: string): string {
   return `✅ ${requester}${audience ? ` (${audience})` : ""}: ${action}${why}`;
 }
 
-const LEADING_ICON_RE = /^(?:📅|📋|✍️|⏰|🚫|📰|ℹ️)/u;
+const LEADING_ICON_RE = /^(?:📅|📋|✍️|⏰|🚫|📊|📰|ℹ️)/u;
 
 function renderNote(note: SummaryNote): string {
   const escaped = escapeTelegramHtml(note.text);
